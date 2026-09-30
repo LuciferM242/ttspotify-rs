@@ -33,6 +33,9 @@ pub const DENO_LOCK_NAME: &str = "deno.lock";
 /// message outright and the reply then vanishes silently, so cap it here.
 pub const MAX_COMPLAINT: usize = 300;
 
+/// Tells the sidecar to send every request over IPv4.
+const IPV4_ENV: &str = "TTSPOTIFY_SIDECAR_IPV4";
+
 /// Write the embedded script, import map and lockfile to `lib_dir`, replacing
 /// any that differ. Returns the path to the script.
 ///
@@ -109,6 +112,11 @@ pub fn spawn(
     // them with it. It also removes any dependence on the systemd unit keeping
     // ~/.cache writable.
     cmd.env("DENO_DIR", deno_cache_dir());
+    // The bot downloads the stream over IPv4 too, and a stream URL only
+    // plays from the address that asked for it.
+    if crate::net::has_ipv4_route() {
+        cmd.env(IPV4_ENV, "1");
+    }
 
     // Deny the child a console so a black window does not appear over the
     // user's desktop while a track plays.

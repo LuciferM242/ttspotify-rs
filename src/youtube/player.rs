@@ -84,7 +84,7 @@ impl YouTubePlayer {
         state: SharedState,
         pipeline_pos_ms: Arc<AtomicU32>,
     ) -> Self {
-        let http = crate::net::stall_bounded_client().unwrap_or_else(|e| {
+        let http = crate::net::stall_bounded_client_ipv4().unwrap_or_else(|e| {
             tracing::warn!("YouTube: HTTP client setup failed ({e}); using defaults");
             reqwest::Client::new()
         });

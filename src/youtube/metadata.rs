@@ -136,7 +136,7 @@ impl YouTubeMetadata {
             builder = builder.lang(l);
         }
         let client = builder
-            .build()
+            .build_with_client(crate::net::ipv4_builder())
             .map_err(|e| BotError::Playback(format!("rustypipe init failed: {e}")))?;
         // Resolve bundled paths but don't require them — falling back to PATH
         // keeps the manual-install path working.
@@ -285,7 +285,7 @@ impl YouTubeMetadata {
                     builder = builder.lang(l);
                 }
                 let client = builder
-                    .build()
+                    .build_with_client(crate::net::ipv4_builder())
                     .map_err(|e| BotError::Playback(format!("rustypipe init failed: {e}")))?;
                 client
                     .user_auth_set_cookie_txt(&text)
