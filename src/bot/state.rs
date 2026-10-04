@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use moka::sync::Cache;
 use parking_lot::Mutex;
+use rand::seq::SliceRandom;
 
 use crate::bot::queue::{PrevAction, Queue};
 use crate::services::Service;
@@ -295,7 +296,14 @@ impl PlayerState {
         allow_recommend: bool,
         context: Option<String>,
     ) {
-        let before = self.queue.source_len();
+        // With shuffle on, a playlist added now must land shuffled too, its
+        // opening track included when it starts an idle queue. Only the new
+        // arrivals: re-shuffling the whole tier would tear up the album
+        // already queued and interleave the two.
+        let mut tracks = tracks;
+        if self.shuffle {
+            tracks.shuffle(&mut rand::thread_rng());
+        }
         self.queue.push_source(tracks.into_iter().map(|track| QueueEntry {
             track,
             requester: requester.clone(),
@@ -303,13 +311,6 @@ impl PlayerState {
             context: context.clone(),
             start_ms: None,
         }));
-        // With shuffle on, a playlist added now must land shuffled too —
-        // otherwise it plays in order and shuffle looks broken. Only the new
-        // arrivals: re-shuffling the whole tier tore up the album already
-        // queued and interleaved the two.
-        if self.shuffle {
-            self.queue.shuffle_source_tail(before);
-        }
     }
 
     /// Whether either repeat mode is on. Repeat means "keep playing what is
@@ -904,6 +905,17 @@ mod tests {
             }
         }
         assert!(!ordered, "20 additions in a row all kept their original order");
+    }
+
+    #[test]
+    fn a_playlist_started_with_shuffle_on_opens_on_a_random_track() {
+        let opened_elsewhere = (0..20).any(|_| {
+            let mut state = PlayerState::new();
+            state.shuffle = true;
+            fill(&mut state, 8);
+            state.current().unwrap().track.id() != "0"
+        });
+        assert!(opened_elsewhere, "20 shuffled starts all opened on the first track");
     }
 
     #[test]

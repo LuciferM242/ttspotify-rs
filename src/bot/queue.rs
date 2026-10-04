@@ -274,23 +274,6 @@ impl Queue {
         PrevAction::MovedBack
     }
 
-    /// How many tracks sit in the source tier. Taken before appending, this is
-    /// the boundary `shuffle_source_tail` shuffles from.
-    pub fn source_len(&self) -> usize {
-        self.upcoming.len()
-    }
-
-    /// Randomise only the source tracks from `from` onwards. Queueing a second
-    /// album must not re-randomise what is left of the first one.
-    pub fn shuffle_source_tail(&mut self, from: usize) {
-        if from >= self.upcoming.len() {
-            return;
-        }
-        let mut tail: Vec<QueueEntry> = self.upcoming.drain(from..).collect();
-        tail.shuffle(&mut rand::thread_rng());
-        self.upcoming.extend(tail);
-    }
-
     /// Randomise the order of the source tier. Explicit picks keep their order.
     pub fn shuffle_source(&mut self) {
         let mut items: Vec<QueueEntry> = self.upcoming.drain(..).collect();
@@ -456,32 +439,6 @@ mod tests {
             q.peek_next(RepeatMode::Queue).map(|e| e.track.id().to_string()),
             Some("a".to_string())
         );
-    }
-
-    #[test]
-    fn shuffling_a_new_source_leaves_what_is_already_queued_in_order() {
-        let mut q = Queue::new();
-        q.push_source([entry("a0"), entry("a1"), entry("a2"), entry("a3")]);
-        let before = q.source_len();
-
-        q.push_source([entry("b0"), entry("b1"), entry("b2"), entry("b3")]);
-        q.shuffle_source_tail(before);
-
-        let ids = upcoming_ids(&q);
-        assert_eq!(&ids[..3], ["a1", "a2", "a3"], "the album already queued keeps its order");
-        let mut tail = ids[3..].to_vec();
-        tail.sort();
-        assert_eq!(tail, ["b0", "b1", "b2", "b3"], "and the new one is all there");
-    }
-
-    #[test]
-    fn shuffling_from_past_the_end_changes_nothing() {
-        let mut q = Queue::new();
-        q.push_source([entry("a0"), entry("a1")]);
-
-        q.shuffle_source_tail(99);
-
-        assert_eq!(upcoming_ids(&q), ["a1"]);
     }
 
     // -- explicit picks jump ahead of the source --
