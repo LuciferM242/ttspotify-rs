@@ -41,10 +41,7 @@ pub fn show(
     {
         let text = text.clone();
         let logs = logs.clone();
-        let message = format!(
-            "Remove the bot \"{name}\"?\r\n\r\nIt will be stopped, and this file deleted:\r\n{}\r\n\r\nThis cannot be undone.",
-            config_path.display()
-        );
+        let message = message(name, config_path);
         dlg.on().wm_init_dialog(move |_| {
             // SetWindowText rather than set_text_and_resize: the template
             // sized these, and resizing to fit a long path would push the
@@ -86,5 +83,28 @@ pub fn show(
     }
     let choice = result.borrow_mut().take();
     choice
+}
+
+/// The question, as label text. A lone `&` in a static control marks a
+/// mnemonic, so it would vanish from the screen and from what a screen reader
+/// says; `&&` shows one.
+fn message(name: &str, config_path: &Path) -> String {
+    format!(
+        "Remove the bot \"{name}\"?\r\n\r\nIt will be stopped, and this file deleted:\r\n{}\r\n\r\nThis cannot be undone.",
+        config_path.display()
+    )
+    .replace('&', "&&")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ampersand_in_the_name_or_path_is_shown_not_taken_as_a_mnemonic() {
+        let text = message("Tom & Jerry", Path::new(r"C:\R&D\data\config\Tom & Jerry.json"));
+        assert!(text.starts_with("Remove the bot \"Tom && Jerry\"?"), "got: {text}");
+        assert!(text.contains(r"C:\R&&D\data\config\Tom && Jerry.json"), "got: {text}");
+    }
 }
 
