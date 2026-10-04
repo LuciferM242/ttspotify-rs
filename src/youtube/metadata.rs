@@ -120,6 +120,16 @@ pub fn for_tests() -> Option<YouTubeMetadata> {
     Some(meta)
 }
 
+/// A metadata client whose sidecar runs `deno`, with the script in `lib_dir`.
+#[cfg(test)]
+pub fn with_runtime(deno: PathBuf, lib_dir: PathBuf) -> YouTubeMetadata {
+    let mut meta = YouTubeMetadata::new(&crate::config::BotConfig::default()).expect("metadata client");
+    meta.deno_exe = deno;
+    meta.lib_dir = lib_dir;
+    meta.cookies_file = String::new();
+    meta
+}
+
 impl YouTubeMetadata {
     pub fn new(config: &BotConfig) -> Result<Self, BotError> {
         // The cache goes in the data root: the working directory may be unwritable under systemd.
