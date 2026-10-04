@@ -4,10 +4,11 @@ import { fromFileUrl } from "jsr:@std/path@1";
 
 // Not .pathname: on Windows that yields "/C:/...", which no process can open.
 const HERE = fromFileUrl(new URL(".", import.meta.url));
-const SCRIPT = `${HERE}sidecar.ts`;
+// The bundle the bot ships; sidecar_bundle_test.ts keeps it in step with sidecar.ts.
+const SCRIPT = `${HERE}sidecar.bundle.js`;
 // Named explicitly, as the bot does: Deno looks for config from the cwd, not the script.
-const CONFIG = `${HERE}sidecar_deno.json`;
-const LOCK = `${HERE}sidecar_deno.lock`;
+const CONFIG = `${HERE}sidecar_bundle_deno.json`;
+const LOCK = `${HERE}sidecar_bundle_deno.lock`;
 
 const TOPIC = "5oWyMakvQew";
 
