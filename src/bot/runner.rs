@@ -140,10 +140,14 @@ impl DrainWait {
 /// guard cancels this if the user skipped or stopped in the meantime.
 fn spawn_drained_advance(
     cmd_tx: tokio::sync::mpsc::UnboundedSender<BotCommand>,
+    state: SharedState,
     pipeline_drained: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
     after_track: Option<String>,
 ) {
+    // A replay or seek during the wait reloads the same track, so the uri
+    // check in Next cannot tell; the epoch can.
+    let epoch = state.lock().advance_epoch();
     tokio::spawn(async move {
         // Hard cap so a wedged pipeline can't stall the queue forever:
         // the buffer is seconds deep, 30s is far beyond any real drain.
@@ -166,6 +170,10 @@ fn spawn_drained_advance(
                 }
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if state.lock().advance_epoch() != epoch {
+            tracing::debug!("Dropping drained advance: the track was played again");
+            return;
         }
         let _ = cmd_tx.send(BotCommand::Next { user_id: 0, after_track, failed: false });
     });
@@ -1667,6 +1675,32 @@ async fn command_processor(
         }};
     }
 
+    // A seek or replay after the current track's end was signalled: its
+    // decoder is done, so a seek goes nowhere and the drained advance would
+    // move on. Reload it at the position instead. Expands to whether it did.
+    macro_rules! replay_ended_track {
+        ($pos:expr, $user_id:expr) => {{
+            let ended = {
+                let mut s = state.lock();
+                if s.cancel_pending_advance() {
+                    s.current().map(|e| (e.track.service(), e.track.uri().to_string(), e.track.display_name()))
+                } else {
+                    None
+                }
+            };
+            match ended {
+                Some((service, uri_str, name)) => {
+                    if start_or_skip!(service, &uri_str, $user_id, &name) {
+                        crate::player::player_for(service, &player, &youtube_player).seek($pos);
+                        state.lock().position_ms = $pos;
+                    }
+                    true
+                }
+                None => false,
+            }
+        }};
+    }
+
     while let Some(cmd) = cmd_rx.recv().await {
         match cmd {
             BotCommand::SearchAndPlay { request, user_id, user_name } => {
@@ -2129,7 +2163,9 @@ async fn command_processor(
                             // the seek; in the end-of-track drain window the
                             // seek goes nowhere and the flush would cut the
                             // last seconds of the song.
-                            if crate::player::player_for(service, &player, &youtube_player).seek(0) {
+                            if !replay_ended_track!(0, user_id)
+                                && crate::player::player_for(service, &player, &youtube_player).seek(0)
+                            {
                                 audio_reset.store(true, Ordering::Relaxed);
                             }
                             reply_t(user_id, Key::NowPlaying, &[("track", name.clone())]);
@@ -2148,7 +2184,7 @@ async fn command_processor(
                 }
             }
 
-            BotCommand::Seek { offset_ms, user_id: _ } => {
+            BotCommand::Seek { offset_ms, user_id } => {
                 let (new_pos, service) = {
                     let mut s = state.lock();
                     let pos = apply_seek_offset(s.position_ms, offset_ms);
@@ -2163,19 +2199,23 @@ async fn command_processor(
                 // dead control in its slot until the next load) repositions
                 // nothing — flushing there discarded the last seconds of the
                 // song and fired the advance early.
-                if crate::player::player_for(service, &player, &youtube_player).seek(new_pos) {
+                if !replay_ended_track!(new_pos, user_id)
+                    && crate::player::player_for(service, &player, &youtube_player).seek(new_pos)
+                {
                     audio_reset.store(true, Ordering::Relaxed);
                 }
             }
 
-            BotCommand::SeekTo { position_ms, user_id: _ } => {
+            BotCommand::SeekTo { position_ms, user_id } => {
                 let service = {
                     let mut s = state.lock();
                     let svc = s.current().map(|e| e.track.service()).unwrap_or(s.active_service);
                     s.position_ms = position_ms;
                     svc
                 };
-                if crate::player::player_for(service, &player, &youtube_player).seek(position_ms) {
+                if !replay_ended_track!(position_ms, user_id)
+                    && crate::player::player_for(service, &player, &youtube_player).seek(position_ms)
+                {
                     audio_reset.store(true, Ordering::Relaxed);
                 }
             }
@@ -2468,7 +2508,7 @@ async fn command_processor(
                 } else {
                     // Natural end: same early-signal problem as Spotify — the
                     // decoder finished, the buffered tail hasn't played yet.
-                    spawn_drained_advance(radio_cmd_tx.clone(), pipeline_drained.clone(), pause_flag.clone(), ended_uri);
+                    spawn_drained_advance(radio_cmd_tx.clone(), state.clone(), pipeline_drained.clone(), pause_flag.clone(), ended_uri);
                 }
             }
 
@@ -2669,6 +2709,7 @@ async fn player_event_loop(
                     // racing in during (or after) the wait.
                     spawn_drained_advance(
                         cmd_tx.clone(),
+                        state.clone(),
                         pipeline_drained.clone(),
                         pause_flag.clone(),
                         Some(track_id.to_uri()),

@@ -106,6 +106,10 @@ pub struct PlayerState {
     /// True while an automatic advance is in flight. See
     /// `try_arm_auto_advance`.
     auto_advance_pending: bool,
+
+    /// Bumped when a pending advance is cancelled; a drained advance captures
+    /// it at spawn and drops itself when it changed.
+    advance_epoch: u64,
 }
 
 pub type SharedState = Arc<Mutex<PlayerState>>;
@@ -209,6 +213,7 @@ impl PlayerState {
             enabled_services: crate::config::EnabledServices::default(),
             bulk_load_generation: 0,
             auto_advance_pending: false,
+            advance_epoch: 0,
         }
     }
 
@@ -347,6 +352,22 @@ impl PlayerState {
     /// Release the claim once the advance has been consumed (or abandoned).
     pub fn release_auto_advance(&mut self) {
         self.auto_advance_pending = false;
+    }
+
+    /// Cancel the advance armed when the current track ended, because the
+    /// track is being played again. Returns whether one was pending: if so,
+    /// its decoder has finished and only a reload can play it.
+    pub fn cancel_pending_advance(&mut self) -> bool {
+        if !self.auto_advance_pending {
+            return false;
+        }
+        self.auto_advance_pending = false;
+        self.advance_epoch += 1;
+        true
+    }
+
+    pub fn advance_epoch(&self) -> u64 {
+        self.advance_epoch
     }
 
     /// Advance because the current track ended.
@@ -978,6 +999,17 @@ mod tests {
         let mut state = PlayerState::new();
         assert!(state.try_arm_auto_advance(), "first end-of-track should advance");
         assert!(!state.try_arm_auto_advance(), "a second signal for the same track is a duplicate");
+    }
+
+    #[test]
+    fn cancelling_a_pending_advance_frees_the_gate_and_changes_the_epoch() {
+        let mut state = PlayerState::new();
+        assert!(!state.cancel_pending_advance(), "nothing armed, nothing to cancel");
+        let epoch = state.advance_epoch();
+        assert!(state.try_arm_auto_advance());
+        assert!(state.cancel_pending_advance());
+        assert_ne!(state.advance_epoch(), epoch, "the drained advance must see it was cancelled");
+        assert!(state.try_arm_auto_advance(), "the replayed track can end again");
     }
 
     #[test]
