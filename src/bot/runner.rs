@@ -550,6 +550,7 @@ pub async fn run_bot(
     let identity = Arc::new(parking_lot::Mutex::new(BotIdentity {
         nickname: config.bot_name.clone(),
         gender: crate::config::parse_gender(&config.bot_gender),
+        status_text: "Idle".to_string(),
     }));
     let cmd_ctx = CmdContext {
         player,
@@ -619,9 +620,8 @@ pub async fn run_bot(
     }
 
     {
-        let mut status = ::teamtalk::types::UserStatus::default();
-        status.gender = identity.lock().gender;
-        let _ = client.set_status(status, "Idle");
+        let id = identity.lock();
+        let _ = client.set_status(id.status(), &id.status_text);
     }
     send_event(RunnerEvent::Idle);
 
@@ -699,14 +699,12 @@ pub async fn run_bot(
                         // Session restored: reset the disconnect watchdog.
                         disconnected_since = None;
                         // The SDK logs back in with the startup nickname and no status.
-                        let (nickname, gender) = {
+                        let (nickname, status, status_text) = {
                             let id = event_identity.lock();
-                            (id.nickname.clone(), id.gender)
+                            (id.nickname.clone(), id.status(), id.status_text.clone())
                         };
                         let _ = event_client.change_nickname(&nickname);
-                        let mut status = ::teamtalk::types::UserStatus::default();
-                        status.gender = gender;
-                        let _ = event_client.set_status(status, "");
+                        let _ = event_client.set_status(status, &status_text);
                         // Rejoin our last channel whenever the reconnect didn't
                         // land us back in it (root, a different channel, or 0).
                         // Admin moves during a live session are still respected
@@ -1100,10 +1098,20 @@ fn search_error_key(error: &BotError) -> Key {
     }
 }
 
-/// The nickname and gender the bot shows, as last set by `cn` and `gender`.
+/// The nickname, gender and status message the bot shows, reapplied after a
+/// reconnect because the SDK logs back in without them.
 struct BotIdentity {
     nickname: String,
     gender: ::teamtalk::types::UserGender,
+    status_text: String,
+}
+
+impl BotIdentity {
+    fn status(&self) -> ::teamtalk::types::UserStatus {
+        let mut status = ::teamtalk::types::UserStatus::default();
+        status.gender = self.gender;
+        status
+    }
 }
 
 /// All shared context needed by the command processor, bundled to avoid parameter explosion.
@@ -1464,9 +1472,9 @@ async fn command_processor(
     };
 
     let set_status = |text: &str| {
-        let mut status = ::teamtalk::types::UserStatus::default();
-        status.gender = identity.lock().gender;
-        let _ = client.set_status(status, text);
+        let mut id = identity.lock();
+        id.status_text = text.to_string();
+        let _ = client.set_status(id.status(), text);
     };
 
     let now_playing_status = |track_name: &str, st: &SharedState| -> String {
@@ -2405,15 +2413,16 @@ async fn command_processor(
             }
 
             BotCommand::SetGender { gender, user_id: _ } => {
-                let new_gender = crate::config::parse_gender(&gender);
-                identity.lock().gender = new_gender;
                 let current_name = state.lock().current().map(|e| e.track.display_name());
                 let status_text = current_name
                     .map(|name| now_playing_status(&name, &state))
                     .unwrap_or_else(|| "Idle".to_string());
-                let mut status = ::teamtalk::types::UserStatus::default();
-                status.gender = new_gender;
-                let _ = client.set_status(status, &status_text);
+                {
+                    let mut id = identity.lock();
+                    id.gender = crate::config::parse_gender(&gender);
+                    id.status_text = status_text;
+                    let _ = client.set_status(id.status(), &id.status_text);
+                }
                 config_store.update(|cfg| {
                     cfg.bot_gender = gender;
                 });
