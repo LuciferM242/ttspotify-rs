@@ -26,8 +26,21 @@ fn with_library_hint(message: String) -> String {
     message
 }
 
+/// The SDK crate reports any loader failure as a bare "Init failed", which
+/// surfaced as a license error. Its loader's own error names the version and
+/// the download that failed.
+fn sdk_unavailable(error: &dyn std::fmt::Display) -> String {
+    format!(
+        "The TeamTalk SDK could not be set up: {error}\n\
+         Check the internet connection; the SDK downloads on first start."
+    )
+}
+
 /// Set up the TeamTalk client: connect, login, init virtual devices, join channel.
 pub fn setup_teamtalk(config: &BotConfig) -> Result<Client, BotError> {
+    teamtalk::loader::find_or_download_dll()
+        .map_err(|e| BotError::TeamTalk(sdk_unavailable(&e)))?;
+
     // Set license before creating client (compile-time env vars take priority over config)
     let license_name = option_env!("TT_LICENSE_NAME")
         .map(String::from)
@@ -150,4 +163,18 @@ fn join_channel(client: &Client, config: &BotConfig) -> Result<ChannelId, BotErr
     }
 
     Ok(joined_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_sdk_download_is_reported_as_such_not_as_a_license_error() {
+        let loader_error = "Failed to download requested SDK version v5.0zz and no installed SDK exists: download https://bearware.dk/x.7z returned HTTP 404";
+        let message = sdk_unavailable(&loader_error);
+        assert!(message.contains("v5.0zz") && message.contains("HTTP 404"), "{message}");
+        assert!(message.contains("TeamTalk SDK"), "{message}");
+        assert!(!message.to_lowercase().contains("license"), "{message}");
+    }
 }
