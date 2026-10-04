@@ -42,9 +42,19 @@ const CHUNK_IN: usize = 1024;
 /// The sidecar normally answers in about a second.
 const SIDECAR_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The cache sweep deletes a partial file untouched for an hour; a long pause
-/// is not an abandoned download.
-const PAUSED_KEEPALIVE: Duration = Duration::from_secs(10 * 60);
+/// The cache sweep deletes a partial file untouched for an hour. A download
+/// that finished long before playback did, or a long pause, is not abandoned.
+const KEEPALIVE: Duration = Duration::from_secs(10 * 60);
+
+/// Mark the download in use, at most once per `KEEPALIVE`.
+fn keep_alive(store: &Option<Arc<BlockStore>>, last: &mut Option<Instant>) {
+    if let Some(store) = store {
+        if last.is_none_or(|t| t.elapsed() >= KEEPALIVE) {
+            store.touch();
+            *last = Some(Instant::now());
+        }
+    }
+}
 
 /// A track-end signal from an older load than the current one.
 fn generation_is_stale(signal_gen: u64, current_gen: u64) -> bool {
@@ -596,12 +606,13 @@ fn run_decode(
     let mut skip_frames = start_skip;
     // Only this thread knows audio is really playing; `p` answered "loading" forever without it.
     let mut reported_playing = false;
-    let mut last_touch = Instant::now();
+    let mut last_touch = None;
 
     loop {
         if ctrl.stopped.load(Ordering::Relaxed) {
             return Ok(());
         }
+        keep_alive(&keepalive, &mut last_touch);
         while ctrl.paused.load(Ordering::Relaxed) {
             if ctrl.stopped.load(Ordering::Relaxed) {
                 return Ok(());
@@ -610,12 +621,7 @@ fn run_decode(
             if ctrl.seek_requested.load(Ordering::Relaxed) {
                 break;
             }
-            if let Some(store) = &keepalive {
-                if last_touch.elapsed() >= PAUSED_KEEPALIVE {
-                    store.touch();
-                    last_touch = Instant::now();
-                }
-            }
+            keep_alive(&keepalive, &mut last_touch);
             std::thread::sleep(Duration::from_millis(50));
         }
 
@@ -1513,6 +1519,38 @@ mod tests {
         assert!(store.is_complete());
         assert!(got == body, "the renewed download differs from the file");
         store.close();
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playing_keeps_a_finished_download_from_looking_abandoned() {
+        // A track under the full-download size is fetched in seconds and then
+        // nothing writes to its .part for as long as it plays. Another bot's
+        // sweep reaps a .part idle for an hour, so a long mix lost its cached
+        // copy unless playback itself kept the file fresh.
+        let dir = scratch("keepalive_playing");
+        let part = dir.join("t.part");
+        let store = BlockStore::filled_for_test(&part, include_bytes!("testdata/silence.m4a"));
+        let hours_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&part)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(hours_ago))
+            .unwrap();
+
+        let (audio_tx, _audio_rx) = crossbeam_channel::unbounded::<Vec<i16>>();
+        let state: SharedState = Arc::new(Mutex::new(crate::bot::state::PlayerState::new()));
+        let ctrl = Arc::new(TrackControl::default());
+        decode_ranged(store.clone(), audio_tx, ctrl, state, Arc::new(AtomicU32::new(0)))
+            .expect("the fixture plays");
+
+        let last = crate::audio_cache::last_used(&part).expect("timestamp");
+        assert!(
+            last.elapsed().unwrap_or_default() < Duration::from_secs(60),
+            "a track that is playing left its download looking idle"
+        );
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
