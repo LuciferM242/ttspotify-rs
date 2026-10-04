@@ -42,6 +42,8 @@ const SIGNED_IN_ORDER = ["MWEB", "WEB_CREATOR", "YTMUSIC"];
 /** Overrides the client order; "-" skips them. For tests; unset in production. */
 const CLIENTS_ENV = "TTSPOTIFY_SIDECAR_CLIENTS";
 const SIGNED_IN_CLIENTS_ENV = "TTSPOTIFY_SIDECAR_SIGNED_IN_CLIENTS";
+/** Set by the bot when the host has IPv4. */
+const IPV4_ENV = "TTSPOTIFY_SIDECAR_IPV4";
 
 // Login cookies; the rest of a browser export is not needed.
 const WANTED_COOKIES = new Set([
@@ -81,6 +83,25 @@ const STREAM_HEADERS = {
 };
 
 const REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
+
+/**
+ * Every request goes out over IPv4 when the bot says the host has it.
+ * YouTube places some hosts' IPv6 ranges in a region it does not serve, and
+ * the bot downloads the stream over IPv4 too, which only works from the
+ * address the URL was issued to.
+ */
+function makeFetch(): typeof fetch {
+  if (Deno.env.get(IPV4_ENV) !== "1") return fetch;
+  try {
+    const client = Deno.createHttpClient({ localAddress: "0.0.0.0" });
+    return (input, init) => fetch(input, { ...init, client });
+  } catch (err) {
+    log(`IPv4 client unavailable: ${message(err)}`);
+    return fetch;
+  }
+}
+
+const netFetch = makeFetch();
 
 function log(msg: string): void {
   console.error(`[sidecar] ${msg}`);
@@ -206,7 +227,7 @@ async function createMinter(visitorData: string): Promise<Minter> {
   }
 
   const bgConfig = {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
+    fetch: (input: RequestInfo | URL, init?: RequestInit) => netFetch(input, init),
     globalObj: globalThis,
     requestKey: REQUEST_KEY,
     identifier: visitorData,
@@ -229,7 +250,7 @@ async function createMinter(visitorData: string): Promise<Minter> {
   });
   const webPoSignalOutput: SignalOutput = [];
   const botguardResponse = await botguard.snapshot({ webPoSignalOutput });
-  const res = await fetch(buildURL("GenerateIT", false), {
+  const res = await netFetch(buildURL("GenerateIT", false), {
     method: "POST",
     headers: getHeaders(),
     body: JSON.stringify([REQUEST_KEY, botguardResponse]),
@@ -270,7 +291,7 @@ async function probeRange(url: string, start: number, end: number): Promise<void
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt));
     }
     try {
-      const res = await fetch(url, {
+      const res = await netFetch(url, {
         headers: { ...STREAM_HEADERS, range: `bytes=${start}-${end}` },
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       });
@@ -370,7 +391,7 @@ async function main(): Promise<number> {
 
   let yt: Innertube;
   try {
-    yt = await Innertube.create({ cache: new UniversalCache(false) });
+    yt = await Innertube.create({ fetch: netFetch, cache: new UniversalCache(false) });
   } catch (err) {
     log(`session setup failed: ${message(err)}`);
     return 1;
@@ -393,7 +414,7 @@ async function main(): Promise<number> {
   const cookie = cookiesPath ? await loadCookies(cookiesPath) : "";
   if (cookie) {
     try {
-      const signedIn = await Innertube.create({ cache: new UniversalCache(false), cookie });
+      const signedIn = await Innertube.create({ fetch: netFetch, cache: new UniversalCache(false), cookie });
       for (const [client, kind] of signedInOrder) {
         try {
           const stream = await findStream(signedIn, videoId, client, kind, visitorData);
