@@ -499,6 +499,114 @@ mod tests {
         assert!(published == a || published == b, "torn write published");
     }
 
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_refused_write_reports_the_error_and_leaves_no_temp() {
+        let root = scratch("atomic_refused");
+        // The target is a directory, so the rename can never succeed.
+        let target = root.join("cfg.json");
+        std::fs::create_dir_all(&target).unwrap();
+        assert!(write_atomic(&target, b"{}").is_err());
+        assert_eq!(names_in(&root), vec!["cfg.json"]);
+        assert!(target.is_dir());
+    }
+
+    #[test]
+    fn a_parent_that_is_a_file_is_an_error_not_a_panic() {
+        let root = scratch("atomic_parent_file");
+        std::fs::write(root.join("config"), "not a folder").unwrap();
+        assert!(write_atomic(&root.join("config").join("cfg.json"), b"{}").is_err());
+        assert_eq!(names_in(&root), vec!["config"]);
+    }
+
+    #[test]
+    fn a_read_only_target_is_replaced_whole_or_left_whole() {
+        // Windows refuses to rename over a read-only file; Unix allows it.
+        // Either way no temp is left and the target is never a mixture.
+        let root = scratch("atomic_readonly");
+        let target = root.join("cfg.json");
+        std::fs::write(&target, "old").unwrap();
+        let mut perms = std::fs::metadata(&target).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&target, perms.clone()).unwrap();
+
+        let result = write_atomic(&target, b"new");
+        let now = std::fs::read_to_string(&target).unwrap();
+        match result {
+            Ok(()) => assert_eq!(now, "new"),
+            Err(_) => assert_eq!(now, "old"),
+        }
+        assert_eq!(names_in(&root), vec!["cfg.json"]);
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        let _ = std::fs::set_permissions(&target, perms);
+    }
+
+    #[test]
+    fn a_migration_cut_off_halfway_finishes_on_the_next_start() {
+        // A crash after some moves: the config already sorted, the login still
+        // loose, and no version stamp.
+        let root = scratch("halfway");
+        write(&root.join("config").join("myserver.json"), "{}");
+        write(&root.join("credentials.json"), "login");
+        write(&root.join("logs").join("2026-08-08.myserver.log"), "a");
+
+        let report = migrate_layout(&root, &any_json_is_config);
+
+        assert!(report.failures().next().is_none(), "{report:?}");
+        assert_eq!(report.succeeded(), 2);
+        assert_eq!(std::fs::read_to_string(root.join("auth/credentials.json")).unwrap(), "login");
+        assert!(root.join("logs/myserver/2026-08-08.log").exists());
+        assert_eq!(read_layout_version(&root), LAYOUT_VERSION);
+    }
+
+    #[test]
+    fn a_garbled_version_stamp_reruns_the_migration_harmlessly() {
+        let root = scratch("garbled");
+        write(&root.join("config").join("myserver.json"), "{}");
+        std::fs::write(root.join(VERSION_MARKER), "2x").unwrap();
+        let report = migrate_layout(&root, &any_json_is_config);
+        assert!(!report.skipped);
+        assert_eq!(report.succeeded(), 0);
+        assert_eq!(read_layout_version(&root), LAYOUT_VERSION);
+    }
+
+    /// A file another program holds open without delete sharing cannot be
+    /// renamed on Windows, which is the real way a move fails there.
+    #[cfg(windows)]
+    #[test]
+    fn a_move_that_fails_is_retried_next_start_and_nothing_is_lost() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = scratch("locked");
+        write(&root.join("myserver.json"), "{}");
+        write(&root.join("credentials.json"), "login");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(root.join("credentials.json"))
+            .unwrap();
+
+        let first = migrate_layout(&root, &any_json_is_config);
+        assert_eq!(first.failures().count(), 1, "{first:?}");
+        assert!(root.join("config/myserver.json").exists());
+        assert!(root.join("credentials.json").exists(), "the login must stay where it was");
+        assert_eq!(read_layout_version(&root), 0, "a partial move must not be stamped");
+
+        drop(held);
+        let second = migrate_layout(&root, &any_json_is_config);
+        assert!(second.failures().next().is_none(), "{second:?}");
+        assert_eq!(std::fs::read_to_string(root.join("auth/credentials.json")).unwrap(), "login");
+        assert_eq!(read_layout_version(&root), LAYOUT_VERSION);
+    }
+
     #[test]
     fn a_flat_root_is_sorted_into_the_new_layout() {
         let root = scratch("flat");
