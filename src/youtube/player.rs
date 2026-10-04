@@ -42,9 +42,19 @@ const CHUNK_IN: usize = 1024;
 /// The sidecar normally answers in about a second.
 const SIDECAR_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The cache sweep deletes a partial file untouched for an hour; a long pause
-/// is not an abandoned download.
-const PAUSED_KEEPALIVE: Duration = Duration::from_secs(10 * 60);
+/// The cache sweep deletes a partial file untouched for an hour. A download
+/// that finished long before playback did, or a long pause, is not abandoned.
+const KEEPALIVE: Duration = Duration::from_secs(10 * 60);
+
+/// Mark the download in use, at most once per `KEEPALIVE`.
+fn keep_alive(store: &Option<Arc<BlockStore>>, last: &mut Option<Instant>) {
+    if let Some(store) = store {
+        if last.is_none_or(|t| t.elapsed() >= KEEPALIVE) {
+            store.touch();
+            *last = Some(Instant::now());
+        }
+    }
+}
 
 /// A track-end signal from an older load than the current one.
 fn generation_is_stale(signal_gen: u64, current_gen: u64) -> bool {
@@ -284,6 +294,26 @@ impl Drop for CloseOnDrop {
     }
 }
 
+/// The address expires during a long track; the sidecar gives a fresh one.
+fn sidecar_renewer(metadata: Arc<YouTubeMetadata>, video_id: String, ctrl: Arc<TrackControl>) -> Renewer {
+    Box::new(move || {
+        let metadata = metadata.clone();
+        let video_id = video_id.clone();
+        // Watch the stop flag here too: spawn_blocking cannot be aborted,
+        // so without it a stop leaves the sidecar running to its timeout.
+        let ctrl = ctrl.clone();
+        Box::pin(async move {
+            let found = tokio::task::spawn_blocking(move || {
+                resolve_stream(&metadata, &video_id, Some(&ctrl.stopped))
+            })
+            .await
+            .map_err(|e| format!("sidecar worker join: {e}"))??;
+            let info = found.ok_or_else(|| "the sidecar was stopped".to_string())?;
+            Ok((info.url, info.content_length))
+        })
+    })
+}
+
 async fn play_track(
     video_id: String,
     metadata: Arc<YouTubeMetadata>,
@@ -362,28 +392,7 @@ async fn play_track(
     }
     let _close = CloseOnDrop(store.clone());
 
-    // The address expires during a long track; the sidecar gives a fresh one.
-    let renewer: Renewer = {
-        let metadata = metadata.clone();
-        let video_id = video_id.clone();
-        let ctrl = ctrl.clone();
-        Box::new(move || {
-            let metadata = metadata.clone();
-            let video_id = video_id.clone();
-            // Watch the stop flag here too: spawn_blocking cannot be aborted,
-            // so without it a stop leaves the sidecar running to its timeout.
-            let ctrl = ctrl.clone();
-            Box::pin(async move {
-                let found = tokio::task::spawn_blocking(move || {
-                    resolve_stream(&metadata, &video_id, Some(&ctrl.stopped))
-                })
-                    .await
-                    .map_err(|e| format!("sidecar worker join: {e}"))??;
-                let info = found.ok_or_else(|| "the sidecar was stopped".to_string())?;
-                Ok((info.url, info.content_length))
-            })
-        })
-    };
+    let renewer = sidecar_renewer(metadata.clone(), video_id.clone(), ctrl.clone());
     let source: Arc<dyn RangeSource> =
         Arc::new(HttpSource::new(http, info.url, info.content_length, renewer));
     ranged::spawn_workers(store.clone(), source, ranged::WORKERS);
@@ -597,12 +606,13 @@ fn run_decode(
     let mut skip_frames = start_skip;
     // Only this thread knows audio is really playing; `p` answered "loading" forever without it.
     let mut reported_playing = false;
-    let mut last_touch = Instant::now();
+    let mut last_touch = None;
 
     loop {
         if ctrl.stopped.load(Ordering::Relaxed) {
             return Ok(());
         }
+        keep_alive(&keepalive, &mut last_touch);
         while ctrl.paused.load(Ordering::Relaxed) {
             if ctrl.stopped.load(Ordering::Relaxed) {
                 return Ok(());
@@ -611,12 +621,7 @@ fn run_decode(
             if ctrl.seek_requested.load(Ordering::Relaxed) {
                 break;
             }
-            if let Some(store) = &keepalive {
-                if last_touch.elapsed() >= PAUSED_KEEPALIVE {
-                    store.touch();
-                    last_touch = Instant::now();
-                }
-            }
+            keep_alive(&keepalive, &mut last_touch);
             std::thread::sleep(Duration::from_millis(50));
         }
 
@@ -1238,5 +1243,315 @@ mod tests {
             println!("seek to {target}ms landed after {took:?}");
         }
         player.stop();
+    }
+
+    /// A stand-in for Deno: `windows` is a batch body, `unix` a shell body.
+    fn fake_runtime(dir: &std::path::Path, windows: &str, unix: &str) -> Arc<YouTubeMetadata> {
+        let deno = if cfg!(windows) { dir.join("deno.cmd") } else { dir.join("deno") };
+        std::fs::write(&deno, if cfg!(windows) { windows } else { unix }).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&deno, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Arc::new(crate::youtube::metadata::with_runtime(deno, dir.join("lib")))
+    }
+
+    /// Writes `started` beside itself, then runs until killed.
+    fn hanging_runtime(dir: &std::path::Path) -> Arc<YouTubeMetadata> {
+        fake_runtime(
+            dir,
+            "@echo off\r\necho started> \"%~dp0started\"\r\n:spin\r\ngoto spin\r\n",
+            "#!/bin/sh\ntouch \"$(dirname \"$0\")/started\"\nexec sleep 60\n",
+        )
+    }
+
+    #[test]
+    fn a_sidecar_that_prints_junk_is_an_error() {
+        let dir = scratch("sidecar_junk");
+        let meta = fake_runtime(&dir, "@echo off\r\necho this is not json\r\n", "#!/bin/sh\necho 'this is not json'\n");
+        let err = resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap_err();
+        assert!(err.contains("not valid"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sidecar_that_prints_nothing_is_an_error() {
+        let dir = scratch("sidecar_silent");
+        let meta = fake_runtime(&dir, "@echo off\r\nexit /b 0\r\n", "#!/bin/sh\nexit 0\n");
+        let err = resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap_err();
+        assert!(err.contains("no stream info"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failing_sidecar_reports_what_it_said() {
+        let dir = scratch("sidecar_fails");
+        let meta = fake_runtime(
+            &dir,
+            "@echo off\r\necho {\"client\":\"X\",\"url\":\"https://a\",\"contentLength\":5}\r\necho [sidecar] all clients failed: VISIONOS refused 1>&2\r\nexit /b 3\r\n",
+            "#!/bin/sh\necho '{\"client\":\"X\",\"url\":\"https://a\",\"contentLength\":5}'\necho '[sidecar] all clients failed: VISIONOS refused' >&2\nexit 3\n",
+        );
+        let err = resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap_err();
+        assert_eq!(err, "all clients failed: VISIONOS refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sidecar_that_fails_silently_names_its_exit() {
+        let dir = scratch("sidecar_fails_silently");
+        let meta = fake_runtime(&dir, "@echo off\r\nexit /b 3\r\n", "#!/bin/sh\nexit 3\n");
+        let err = resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap_err();
+        assert!(err.starts_with("the sidecar failed"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_runtime_is_an_error() {
+        let dir = scratch("sidecar_no_runtime");
+        let meta = crate::youtube::metadata::with_runtime(dir.join("no-such-deno"), dir.join("lib"));
+        let err = resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap_err();
+        assert!(err.starts_with("sidecar spawn"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn wait_for_file(path: &std::path::Path) {
+        let started = Instant::now();
+        while !path.exists() {
+            assert!(started.elapsed() < Duration::from_secs(20), "{} never appeared", path.display());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_stop_kills_a_sidecar_that_is_still_working() {
+        let dir = scratch("sidecar_stop");
+        let meta = hanging_runtime(&dir);
+        let stop = Arc::new(AtomicBool::new(false));
+        let waiting = {
+            let (meta, stop) = (meta.clone(), stop.clone());
+            std::thread::spawn(move || resolve_stream(&meta, "dQw4w9WgXcQ", Some(&stop)))
+        };
+        wait_for_file(&dir.join("started"));
+        let stopped_at = Instant::now();
+        stop.store(true, Ordering::Relaxed);
+        let found = waiting.join().unwrap();
+        assert!(matches!(found, Ok(None)), "{found:?}");
+        assert!(stopped_at.elapsed() < Duration::from_secs(5), "took {:?}", stopped_at.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Serves `body` over plain HTTP: ranges starting below `serve_below` get
+    /// a 206, the rest a 403, as an address that expired mid-track does.
+    async fn expiring_server(body: Arc<Vec<u8>>, serve_below: u64) -> String {
+        range_server(body, serve_below, 0, Arc::new(AtomicUsize::new(0))).await
+    }
+
+    use std::sync::atomic::AtomicUsize;
+
+    /// As `expiring_server`, and the next `cuts` answers for the range at
+    /// `cut_at` promise the whole range but end halfway.
+    async fn range_server(body: Arc<Vec<u8>>, serve_below: u64, cut_at: u64, cuts: Arc<AtomicUsize>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let body = body.clone();
+                let cuts = cuts.clone();
+                tokio::spawn(async move {
+                    let mut req = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match sock.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => req.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&req).to_ascii_lowercase();
+                    let range = text
+                        .lines()
+                        .find_map(|l| l.strip_prefix("range: bytes="))
+                        .and_then(|r| r.trim().split_once('-'))
+                        .and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)));
+                    let reply = match range {
+                        Some((a, b)) if a < serve_below => {
+                            let mut chunk = &body[a as usize..=b as usize];
+                            let len = chunk.len();
+                            if a == cut_at
+                                && cuts.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
+                            {
+                                chunk = &chunk[..len / 2];
+                            }
+                            let mut out = format!(
+                                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\nConnection: close\r\n\r\n",
+                                len,
+                                body.len()
+                            )
+                            .into_bytes();
+                            out.extend_from_slice(chunk);
+                            out
+                        }
+                        _ => b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+                    };
+                    let _ = sock.write_all(&reply).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        format!("http://{addr}/audio")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stop_during_a_mid_track_renewal_ends_the_download_promptly() {
+        let dir = scratch("renew_stop");
+        let meta = hanging_runtime(&dir);
+        let total = 3 * ranged::BLOCK;
+        let url = expiring_server(Arc::new(vec![7u8; total as usize]), ranged::BLOCK).await;
+        let ctrl = Arc::new(TrackControl::default());
+        let renewer = sidecar_renewer(meta, "dQw4w9WgXcQ".to_string(), ctrl.clone());
+        let store = BlockStore::create(&dir.join("t.part"), total, Coverage::Full).unwrap();
+        let source: Arc<dyn RangeSource> =
+            Arc::new(HttpSource::new(reqwest::Client::new(), url, total, renewer));
+        let workers = ranged::spawn_workers(store.clone(), source, ranged::WORKERS);
+
+        let marker = dir.join("started");
+        tokio::task::spawn_blocking(move || wait_for_file(&marker)).await.unwrap();
+        assert!(store.has_block(0), "the first block is served before the address expires");
+        // What `abort_current` does: set the flag, and the aborted task's guard closes the store.
+        let stopped_at = Instant::now();
+        ctrl.stopped.store(true, Ordering::Relaxed);
+        store.close();
+        for worker in workers {
+            tokio::time::timeout(Duration::from_secs(5), worker)
+                .await
+                .expect("a worker kept waiting on the renewal after the stop")
+                .unwrap();
+        }
+        println!("workers ended {:?} after the stop", stopped_at.elapsed());
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn no_renewal() -> Renewer {
+        Box::new(|| Box::pin(async { Err("no renewal in this test".to_string()) }))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_range_cut_short_is_fetched_again() {
+        let dir = scratch("cut_once");
+        let total = 3 * ranged::BLOCK;
+        let body: Vec<u8> = (0..total).map(|i| (i % 251) as u8).collect();
+        let cuts = Arc::new(AtomicUsize::new(1));
+        let url = range_server(Arc::new(body.clone()), total, ranged::BLOCK, cuts.clone()).await;
+        let store = BlockStore::create(&dir.join("t.part"), total, Coverage::Full).unwrap();
+        let source: Arc<dyn RangeSource> =
+            Arc::new(HttpSource::new(reqwest::Client::new(), url, total, no_renewal()));
+        ranged::spawn_workers(store.clone(), source, ranged::WORKERS);
+        let got = read_whole(store.clone()).await.expect("the download after a cut");
+        assert_eq!(cuts.load(Ordering::Relaxed), 0, "the cut was served");
+        assert!(got == body, "the download differs from the file");
+        store.close();
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_range_always_cut_short_fails_the_reader() {
+        let dir = scratch("cut_always");
+        let total = 3 * ranged::BLOCK;
+        let cuts = Arc::new(AtomicUsize::new(usize::MAX));
+        let url = range_server(Arc::new(vec![1u8; total as usize]), total, ranged::BLOCK, cuts).await;
+        let store = BlockStore::create(&dir.join("t.part"), total, Coverage::Full).unwrap();
+        let source: Arc<dyn RangeSource> =
+            Arc::new(HttpSource::new(reqwest::Client::new(), url, total, no_renewal()));
+        ranged::spawn_workers(store.clone(), source, ranged::WORKERS);
+        let err = read_whole(store.clone()).await.unwrap_err();
+        assert!(err.to_string().contains(&format!("byte {}", ranged::BLOCK)), "{err}");
+        assert!(!store.is_complete());
+        store.close();
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every byte of the store, waiting for the download; an error if it fails.
+    async fn read_whole(store: Arc<BlockStore>) -> std::io::Result<Vec<u8>> {
+        tokio::task::spawn_blocking(move || {
+            let mut out = vec![0u8; store.total() as usize];
+            let mut pos = 0;
+            while pos < out.len() {
+                let n = store.read_at(pos as u64, &mut out[pos..])?;
+                assert!(n > 0, "short read at {pos}");
+                pos += n;
+            }
+            Ok(out)
+        })
+        .await
+        .unwrap()
+    }
+
+    /// An address refused mid-track is renewed by the real sidecar and the
+    /// download completes with the same bytes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "hits the network and needs Deno"]
+    async fn an_address_that_expires_mid_track_is_renewed_by_the_sidecar() {
+        let Some(meta) = live_metadata() else {
+            println!("skipped: no Deno found");
+            return;
+        };
+        const TOPIC: &str = "5oWyMakvQew";
+        let info = live_stream(&meta, TOPIC).await;
+        let dir = scratch("live_renew");
+        let reference = live_store(&dir, &info, Coverage::Full);
+        let body = read_whole(reference.clone()).await.expect("the reference download");
+        reference.close();
+        drop(reference);
+        assert!(ranged::block_count(info.content_length) > 2, "the track must span several blocks");
+
+        let url = expiring_server(Arc::new(body.clone()), ranged::BLOCK).await;
+        let ctrl = Arc::new(TrackControl::default());
+        let renewer = sidecar_renewer(meta, TOPIC.to_string(), ctrl);
+        let store = BlockStore::create(&dir.join("r.part"), info.content_length, Coverage::Full).unwrap();
+        let source: Arc<dyn RangeSource> =
+            Arc::new(HttpSource::new(reqwest::Client::new(), url, info.content_length, renewer));
+        ranged::spawn_workers(store.clone(), source, ranged::WORKERS);
+        let got = read_whole(store.clone()).await.expect("the download after renewal");
+        assert!(store.is_complete());
+        assert!(got == body, "the renewed download differs from the file");
+        store.close();
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn playing_keeps_a_finished_download_from_looking_abandoned() {
+        // A track under the full-download size is fetched in seconds and then
+        // nothing writes to its .part for as long as it plays. Another bot's
+        // sweep reaps a .part idle for an hour, so a long mix lost its cached
+        // copy unless playback itself kept the file fresh.
+        let dir = scratch("keepalive_playing");
+        let part = dir.join("t.part");
+        let store = BlockStore::filled_for_test(&part, include_bytes!("testdata/silence.m4a"));
+        let hours_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&part)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(hours_ago))
+            .unwrap();
+
+        let (audio_tx, _audio_rx) = crossbeam_channel::unbounded::<Vec<i16>>();
+        let state: SharedState = Arc::new(Mutex::new(crate::bot::state::PlayerState::new()));
+        let ctrl = Arc::new(TrackControl::default());
+        decode_ranged(store.clone(), audio_tx, ctrl, state, Arc::new(AtomicU32::new(0)))
+            .expect("the fixture plays");
+
+        let last = crate::audio_cache::last_used(&part).expect("timestamp");
+        assert!(
+            last.elapsed().unwrap_or_default() < Duration::from_secs(60),
+            "a track that is playing left its download looking idle"
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

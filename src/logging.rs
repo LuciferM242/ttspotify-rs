@@ -532,6 +532,58 @@ mod tests {
     }
 
     #[test]
+    fn retention_keeps_a_week_of_files_and_spares_the_crash_record() {
+        let logs = scratch("retention");
+        let dir = logs.join("alpha");
+        std::fs::create_dir_all(&dir).unwrap();
+        for day in 1..=10 {
+            std::fs::write(dir.join(format!("2020-01-{day:02}.log")), "old").unwrap();
+        }
+        std::fs::write(dir.join("notes.txt"), "mine").unwrap();
+        std::fs::write(logs.join("panics.log"), "crash").unwrap();
+
+        let (writer, guard) = create_file_writer(&dir, "log");
+        drop(writer);
+        drop(guard);
+
+        let logs_left = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".log"))
+            .count();
+        assert_eq!(logs_left, 7, "six old days plus today's file");
+        assert!(dir.join("notes.txt").exists());
+        assert_eq!(std::fs::read_to_string(logs.join("panics.log")).unwrap(), "crash");
+    }
+
+    #[test]
+    fn a_panic_is_written_to_the_crash_record() {
+        let logs = scratch("panic_record");
+        let (_writer, _guard) = create_file_writer(&logs.join("alpha"), "log");
+        // Another test in this process may have set the folder first.
+        let dir = PANIC_LOG_DIR.get().unwrap().clone();
+        install_panic_hook();
+        let marker = format!("crash-record-test-{}", std::process::id());
+        let caught = std::panic::catch_unwind(|| panic!("{marker}"));
+        assert!(caught.is_err());
+        let record = std::fs::read_to_string(dir.join("panics.log")).unwrap();
+        assert!(record.contains(&marker), "the panic was not recorded");
+    }
+
+    #[test]
+    fn an_unwritable_log_folder_falls_back_instead_of_failing() {
+        // A file where the folder should be: neither the folder nor the
+        // appender can be created, and startup must carry on.
+        let logs = scratch("unwritable");
+        std::fs::write(logs.join("alpha"), "a file, not a folder").unwrap();
+        let (mut writer, guard) = create_file_writer(&logs.join("alpha"), "log");
+        use std::io::Write as _;
+        writer.write_all(b"still logging\n").unwrap();
+        drop(writer);
+        drop(guard);
+        assert!(logs.join("alpha").is_file());
+    }
+
+    #[test]
     fn newest_log_file_picks_the_latest_date() {
         let dir = scratch("newest");
         for day in ["2026-08-01.log", "2026-08-09.log", "2026-07-30.log"] {

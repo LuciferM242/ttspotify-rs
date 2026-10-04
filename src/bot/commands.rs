@@ -307,7 +307,14 @@ fn parse_seek(cmd: &str, args: &str) -> Option<SeekParse> {
             Err(_) => return Some(SeekParse::Usage),
         }
     };
-    Some(SeekParse::Seconds(direction * secs))
+    // `sb -2147483648` has no positive counterpart in i32.
+    Some(secs.checked_mul(direction).map_or(SeekParse::Usage, SeekParse::Seconds))
+}
+
+/// The distance a seek reply names. `unsigned_abs` because `i32::MIN` has no
+/// `abs`.
+fn seek_reply_seconds(secs: i32) -> String {
+    secs.unsigned_abs().to_string()
 }
 
 /// Seconds to a millisecond offset without overflow: `sf3000000` used to wrap
@@ -547,7 +554,7 @@ impl CommandDispatcher {
                     self.send(BotCommand::Seek { offset_ms: seek_offset_ms(secs), user_id: sender_id });
                     let key = if secs >= 0 { Key::SeekForward } else { Key::SeekBackward };
                     self.reply_t(client, sender_id, key, &[
-                        ("seconds", secs.abs().to_string()),
+                        ("seconds", seek_reply_seconds(secs)),
                     ]);
                 }
                 SeekParse::Usage => {
@@ -1360,6 +1367,13 @@ mod tests {
         assert_eq!(seek_offset_ms(-3_000_000), i32::MIN);
         assert_eq!(seek_offset_ms(30), 30_000);
         assert_eq!(seek_offset_ms(-10), -10_000);
+    }
+
+    #[test]
+    fn the_most_negative_seek_argument_does_not_overflow() {
+        assert_eq!(parse_seek("sb", "-2147483648"), Some(SeekParse::Usage));
+        assert_eq!(parse_seek("sf", "-2147483648"), Some(SeekParse::Seconds(i32::MIN)));
+        assert_eq!(seek_reply_seconds(i32::MIN), "2147483648");
     }
 
     #[test]

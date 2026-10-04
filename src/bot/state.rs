@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use moka::sync::Cache;
 use parking_lot::Mutex;
+use rand::seq::SliceRandom;
 
 use crate::bot::queue::{PrevAction, Queue};
 use crate::services::Service;
@@ -105,6 +106,10 @@ pub struct PlayerState {
     /// True while an automatic advance is in flight. See
     /// `try_arm_auto_advance`.
     auto_advance_pending: bool,
+
+    /// Bumped when a pending advance is cancelled; a drained advance captures
+    /// it at spawn and drops itself when it changed.
+    advance_epoch: u64,
 }
 
 pub type SharedState = Arc<Mutex<PlayerState>>;
@@ -208,6 +213,7 @@ impl PlayerState {
             enabled_services: crate::config::EnabledServices::default(),
             bulk_load_generation: 0,
             auto_advance_pending: false,
+            advance_epoch: 0,
         }
     }
 
@@ -295,7 +301,14 @@ impl PlayerState {
         allow_recommend: bool,
         context: Option<String>,
     ) {
-        let before = self.queue.source_len();
+        // With shuffle on, a playlist added now must land shuffled too, its
+        // opening track included when it starts an idle queue. Only the new
+        // arrivals: re-shuffling the whole tier would tear up the album
+        // already queued and interleave the two.
+        let mut tracks = tracks;
+        if self.shuffle {
+            tracks.shuffle(&mut rand::thread_rng());
+        }
         self.queue.push_source(tracks.into_iter().map(|track| QueueEntry {
             track,
             requester: requester.clone(),
@@ -303,13 +316,6 @@ impl PlayerState {
             context: context.clone(),
             start_ms: None,
         }));
-        // With shuffle on, a playlist added now must land shuffled too —
-        // otherwise it plays in order and shuffle looks broken. Only the new
-        // arrivals: re-shuffling the whole tier tore up the album already
-        // queued and interleaved the two.
-        if self.shuffle {
-            self.queue.shuffle_source_tail(before);
-        }
     }
 
     /// Whether either repeat mode is on. Repeat means "keep playing what is
@@ -346,6 +352,22 @@ impl PlayerState {
     /// Release the claim once the advance has been consumed (or abandoned).
     pub fn release_auto_advance(&mut self) {
         self.auto_advance_pending = false;
+    }
+
+    /// Cancel the advance armed when the current track ended, because the
+    /// track is being played again. Returns whether one was pending: if so,
+    /// its decoder has finished and only a reload can play it.
+    pub fn cancel_pending_advance(&mut self) -> bool {
+        if !self.auto_advance_pending {
+            return false;
+        }
+        self.auto_advance_pending = false;
+        self.advance_epoch += 1;
+        true
+    }
+
+    pub fn advance_epoch(&self) -> u64 {
+        self.advance_epoch
     }
 
     /// Advance because the current track ended.
@@ -907,6 +929,17 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_started_with_shuffle_on_opens_on_a_random_track() {
+        let opened_elsewhere = (0..20).any(|_| {
+            let mut state = PlayerState::new();
+            state.shuffle = true;
+            fill(&mut state, 8);
+            state.current().unwrap().track.id() != "0"
+        });
+        assert!(opened_elsewhere, "20 shuffled starts all opened on the first track");
+    }
+
+    #[test]
     fn shuffle_keeps_every_queued_track() {
         let mut state = PlayerState::new();
         state.shuffle = true;
@@ -966,6 +999,17 @@ mod tests {
         let mut state = PlayerState::new();
         assert!(state.try_arm_auto_advance(), "first end-of-track should advance");
         assert!(!state.try_arm_auto_advance(), "a second signal for the same track is a duplicate");
+    }
+
+    #[test]
+    fn cancelling_a_pending_advance_frees_the_gate_and_changes_the_epoch() {
+        let mut state = PlayerState::new();
+        assert!(!state.cancel_pending_advance(), "nothing armed, nothing to cancel");
+        let epoch = state.advance_epoch();
+        assert!(state.try_arm_auto_advance());
+        assert!(state.cancel_pending_advance());
+        assert_ne!(state.advance_epoch(), epoch, "the drained advance must see it was cancelled");
+        assert!(state.try_arm_auto_advance(), "the replayed track can end again");
     }
 
     #[test]

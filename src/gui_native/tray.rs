@@ -823,9 +823,9 @@ fn start_bots(wnd: &gui::WindowMain, tray: &Rc<Tray>) {
         let Some(_guard) = ModalGuard::acquire() else {
             return;
         };
+        let prompt = no_config_prompt(tray.manager.borrow().config_problems());
         let answer = hwnd.MessageBox(
-            "No config files found.\n\nWould you like to create one now?\n\n\
-             You can also create one later from the tray menu (Add Server).",
+            &prompt,
             "TT Spotify - No Configurations",
             co::MB::YESNO | co::MB::ICONQUESTION,
         );
@@ -840,6 +840,20 @@ fn start_bots(wnd: &gui::WindowMain, tray: &Rc<Tray>) {
         }
     }
     update_tooltip(hwnd, tray);
+}
+
+/// What the first-run prompt says when no bot could be loaded. A config that
+/// exists but cannot be used is named, so a typo is not read as "no configs".
+fn no_config_prompt(problems: &[String]) -> String {
+    let found = if problems.is_empty() {
+        "No config files found.".to_string()
+    } else {
+        format!("No usable config files found.\n\n{}", problems.join("\n"))
+    };
+    format!(
+        "{found}\n\nWould you like to create one now?\n\n\
+         You can also create one later from the tray menu (Add Server)."
+    )
 }
 
 /// Act on the startup update check, once.
@@ -1166,6 +1180,22 @@ mod tests {
             text.contains("The tracks will be downloaded again"),
             "the sentence must not be broken up: {text:?}"
         );
+    }
+
+    #[test]
+    fn with_no_configs_the_prompt_offers_to_create_one() {
+        let text = no_config_prompt(&[]);
+        assert!(text.starts_with("No config files found."), "got: {text:?}");
+        assert!(text.contains("create one now?"));
+    }
+
+    #[test]
+    fn an_unusable_config_is_named_rather_than_called_missing() {
+        let problems = ["broken.json is not valid: EOF while parsing".to_string()];
+        let text = no_config_prompt(&problems);
+        assert!(!text.contains("No config files found"), "got: {text:?}");
+        assert!(text.contains("broken.json is not valid: EOF while parsing"), "got: {text:?}");
+        assert!(text.contains("create one now?"));
     }
 
     #[test]

@@ -56,8 +56,11 @@ pub fn settings_path() -> PathBuf {
 
 /// Load settings, falling back to defaults if the file is missing or unreadable.
 pub fn load() -> AppSettings {
-    let path = settings_path();
-    match std::fs::read_to_string(&path) {
+    load_from(&settings_path())
+}
+
+fn load_from(path: &std::path::Path) -> AppSettings {
+    match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
         Err(_) => AppSettings::default(),
     }
@@ -172,6 +175,31 @@ mod tests {
         let s = AppSettings { cache_limit_mb: 0, ..AppSettings::default() };
         assert_eq!(s.cache_limit_bytes(), 0, "zero must stay a ceiling of zero");
         assert!(s.caching_off());
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ttspotify_settings_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_falls_back_to_the_defaults() {
+        let dir = scratch("broken");
+        let half = dir.join("half.json");
+        std::fs::write(&half, r#"{"cacheLimitMb": 51"#).unwrap();
+        let dir_in_the_way = dir.join("dir.json");
+        std::fs::create_dir_all(&dir_in_the_way).unwrap();
+        let wrong_type = dir.join("wrong.json");
+        std::fs::write(&wrong_type, r#"{"cacheLimitMb": "lots"}"#).unwrap();
+        for path in [half, dir_in_the_way, wrong_type, dir.join("missing.json")] {
+            let s = load_from(&path);
+            assert_eq!(s.cache_limit_mb, DEFAULT_CACHE_LIMIT_MB, "{}", path.display());
+            assert_eq!(s.cache_keep_days, DEFAULT_CACHE_KEEP_DAYS);
+            assert!(s.check_updates_on_startup);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

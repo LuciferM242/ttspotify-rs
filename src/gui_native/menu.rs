@@ -53,12 +53,19 @@ pub enum MenuEntry {
 /// share a machine: "signed in" alone does not say whose account is playing.
 pub fn spotify_label(signed_in: bool, user: Option<&str>) -> String {
     match (signed_in, user) {
-        (true, Some(name)) => format!("Spotify: signed in as {name}"),
+        (true, Some(name)) => format!("Spotify: signed in as {}", literal(name)),
         // Spotify does not always return a username with the stored
         // credentials, so a sign-in without a name is normal, not an error.
         (true, None) => "Spotify: signed in".to_string(),
         (false, _) => "Spotify: not signed in".to_string(),
     }
+}
+
+/// Text from outside (a bot name, a track, an account) as a menu label. A
+/// lone `&` marks a mnemonic, so it would vanish from the screen and from
+/// what a screen reader says.
+fn literal(text: &str) -> String {
+    text.replace('&', "&&")
 }
 
 /// Facts the menu needs that don't come from the bot list.
@@ -178,7 +185,7 @@ impl MenuBuilder {
                 );
             }
             model.entries.push(MenuEntry::Submenu {
-                label: format!("{name} - {status}"),
+                label: format!("{} - {}", literal(name), literal(status)),
                 items,
             });
         }
@@ -532,6 +539,32 @@ mod tests {
             labels.contains(&"alpha - Connected, Playing: Song"),
             "got: {labels:?}"
         );
+    }
+
+    #[test]
+    fn an_ampersand_in_a_name_or_track_is_shown_not_taken_as_a_mnemonic() {
+        let bots = [bot("Tom & Jerry", "Connected, Playing: Simon & Garfunkel", true)];
+        let menu = MenuBuilder::new().build(
+            &bots,
+            MenuFacts {
+                spotify_signed_in: true,
+                youtube_installed: false,
+                spotify_user: Some("A&B".to_string()),
+            },
+        );
+        let labels: Vec<&str> = menu
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Submenu { label, .. } => Some(label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            labels.contains(&"Tom && Jerry - Connected, Playing: Simon && Garfunkel"),
+            "got: {labels:?}"
+        );
+        assert!(labels.contains(&"Spotify: signed in as A&&B"), "got: {labels:?}");
     }
 
     #[test]
