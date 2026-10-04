@@ -57,11 +57,12 @@ fn bgutil_name() -> &'static str {
 }
 
 /// What a current install puts in the tools dir. Carried across a migration.
-fn live_item_names() -> [&'static str; 5] {
+fn live_item_names() -> [&'static str; 6] {
     [
         deno_name(),
         DENO_VERSION_FILE,
         crate::youtube::sidecar::SCRIPT_NAME,
+        crate::youtube::sidecar::OLD_SCRIPT_NAME,
         crate::youtube::sidecar::DENO_CONFIG_NAME,
         crate::youtube::sidecar::DENO_LOCK_NAME,
     ]
@@ -79,7 +80,7 @@ fn dead_item_names() -> [&'static str; 4] {
 /// current one.
 fn is_our_tools_dir(dir: &Path) -> bool {
     dir.join(BGUTIL_VERSION_FILE).is_file()
-        || dir.join(crate::youtube::sidecar::SCRIPT_NAME).is_file()
+        || crate::youtube::sidecar::script_present(dir)
         || dir.join(DENO_VERSION_FILE).is_file()
 }
 
@@ -208,7 +209,7 @@ pub fn resolve_paths() -> Result<YoutubeSetupPaths, BotError> {
 /// runtime exists, ours or a new enough one already on the system.
 pub fn is_installed(paths: &YoutubeSetupPaths) -> bool {
     // The script first: without it there is no reason to go looking for Deno.
-    let script_present = paths.lib_dir.join(crate::youtube::sidecar::SCRIPT_NAME).is_file();
+    let script_present = crate::youtube::sidecar::script_present(&paths.lib_dir);
     script_present && tools_installed(script_present, &find_js_runtime(paths))
 }
 

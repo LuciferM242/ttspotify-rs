@@ -8,21 +8,33 @@ use std::path::{Path, PathBuf};
 
 use crate::error::BotError;
 
-/// The sidecar script, compiled in. See `sidecar.ts`.
-pub const SCRIPT: &str = include_str!("sidecar.ts");
+/// The sidecar, compiled in: `sidecar.ts` bundled into one file by
+/// `scripts/bundle-sidecar.ts`. Loading one file instead of hundreds of npm
+/// modules halves the time to an answer and saves about 10MB a track.
+pub const SCRIPT: &str = include_str!("sidecar.bundle.js");
 
 /// Filename the script is written under, inside the tools directory.
-pub const SCRIPT_NAME: &str = "sidecar.ts";
+pub const SCRIPT_NAME: &str = "sidecar.js";
+
+/// The unbundled script an older version wrote, removed once the bundle is in place.
+pub const OLD_SCRIPT_NAME: &str = "sidecar.ts";
+
+/// Whether the tools dir holds a sidecar, this version's or the one an older
+/// version wrote. An update leaves the old one until the new is written, and
+/// that install is still set up.
+pub fn script_present(lib_dir: &Path) -> bool {
+    lib_dir.join(SCRIPT_NAME).is_file() || lib_dir.join(OLD_SCRIPT_NAME).is_file()
+}
 
 /// Deno's import map and its lockfile, compiled in alongside the script.
 ///
-/// Both are required, and both must sit beside the script: Deno finds its
-/// config by walking up from the file it is running. The lockfile is the point
-/// of the exercise - without it `youtubei.js@18` resolves to whatever 18.x is
-/// newest on each machine, so users drift onto different versions and a bad
+/// Only jsdom is left outside the bundle (it loads a worker file at run
+/// time), so these name it alone, cut down from `sidecar.ts`'s own by the
+/// bundle script. The lockfile is the point of the exercise - without it a
+/// dependency resolves to whatever is newest on each machine, and a bad
 /// upstream release breaks everyone at once with nothing to roll back to.
-pub const DENO_CONFIG: &str = include_str!("sidecar_deno.json");
-pub const DENO_LOCK: &str = include_str!("sidecar_deno.lock");
+pub const DENO_CONFIG: &str = include_str!("sidecar_bundle_deno.json");
+pub const DENO_LOCK: &str = include_str!("sidecar_bundle_deno.lock");
 
 /// Names the config and lockfile are written under. Deno requires these exact
 /// names; only our copies in the source tree carry the `sidecar_` prefix.
@@ -109,6 +121,7 @@ pub fn ensure_script(lib_dir: &Path) -> Result<PathBuf, BotError> {
             })?;
         }
     }
+    let _ = std::fs::remove_file(lib_dir.join(OLD_SCRIPT_NAME));
     Ok(lib_dir.join(SCRIPT_NAME))
 }
 
@@ -397,14 +410,46 @@ mod tests {
     }
 
     #[test]
-    fn the_lockfile_pins_the_versions_we_tested() {
-        for pinned in ["youtubei.js@18.3.0", "bgutils-js@3.2.0", "jsdom@25.0.1"] {
+    fn the_versions_we_tested_are_the_ones_shipped() {
+        for pinned in ["youtubei.js@18.3.0", "bgutils-js@3.2.0"] {
             assert!(
-                DENO_LOCK.contains(pinned),
-                "lockfile no longer pins {pinned}; regenerate it deliberately, \
-                 do not let it drift"
+                SCRIPT.contains(pinned),
+                "the bundle no longer holds {pinned}; rebuild it with scripts/bundle-sidecar.ts"
             );
         }
+        assert!(
+            DENO_LOCK.contains("jsdom@25.0.1"),
+            "the lockfile no longer pins jsdom@25.0.1; regenerate it deliberately, do not let it drift"
+        );
+        assert!(
+            !DENO_LOCK.contains("youtubei.js"),
+            "the bundle's lockfile names only what the bundle leaves out"
+        );
+    }
+
+    #[test]
+    fn an_install_from_before_the_bundle_still_counts_as_set_up() {
+        let dir = std::env::temp_dir().join(format!("sc_present_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!script_present(&dir));
+        std::fs::write(dir.join(OLD_SCRIPT_NAME), "// 1.2.1's sidecar").unwrap();
+        assert!(script_present(&dir));
+        ensure_script(&dir).expect("write");
+        assert!(script_present(&dir), "the bundle replaces it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_unbundled_script_an_older_version_wrote_is_removed() {
+        let dir = std::env::temp_dir().join(format!("sc_old_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(OLD_SCRIPT_NAME), "// 1.2.1's sidecar").unwrap();
+        ensure_script(&dir).expect("write");
+        assert!(!dir.join(OLD_SCRIPT_NAME).exists());
+        assert!(dir.join(SCRIPT_NAME).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     const GOOD: &str =
