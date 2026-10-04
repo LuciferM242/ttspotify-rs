@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- YouTube works on hosts whose IPv6 range YouTube does not serve ("not
+  available in your area", empty searches, every video unavailable): when the
+  host has IPv4, search, the YouTube helper and downloads all go over IPv4.
+- A YouTube playback error no longer calls itself a Spotify error.
+- After a reconnect, the bot shows its status message again. It stayed blank
+  until the next track started.
+- With shuffle on, a playlist or album starts on a random track rather than
+  always its first.
+- `replay`, `o` and seeking in the last seconds of a track play that track
+  again. The reply said so, but the queue moved on to the next one.
+- A TeamTalk SDK download that fails, with no internet or a version no longer
+  published, is reported as such with the version and address, not as a
+  license error.
+- A long YouTube track keeps its cached copy when another bot on the same
+  install tidies the cache while it plays.
+- In the tray, an `&` in a bot name, track title or Spotify account is shown
+  and read by screen readers. It was dropped.
+- The tray names a config file it cannot read, instead of leaving it out and
+  saying no config files were found.
+- On Linux, a first run that fails prints the reason as a sentence.
+
 ## [1.2.1] - 2026-10-02
 
 ### Fixed
