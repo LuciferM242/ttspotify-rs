@@ -36,6 +36,57 @@ pub const MAX_COMPLAINT: usize = 300;
 /// Tells the sidecar to send every request over IPv4.
 const IPV4_ENV: &str = "TTSPOTIFY_SIDECAR_IPV4";
 
+/// The client that answered last time, for the sidecar to try first.
+const HINT_ENV: &str = "TTSPOTIFY_SIDECAR_HINT";
+
+/// Measured on a 1-CPU VPS: peak memory per track 154MB to 102MB at the same
+/// speed. `--single-threaded` used more and `--jitless` saved nothing.
+const V8_FLAGS: &str = "--v8-flags=--max-semi-space-size=1,--lite-mode";
+
+/// How long a hint is trusted. A host refused anonymously can be served
+/// again later, and the signed-in clients should not be used when nothing
+/// needs them.
+pub const HINT_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// The client that last found a track's audio, tried first next time: on a
+/// host where the first clients are always refused, skipping them saves
+/// their round trips.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientHint {
+    pub client: String,
+    pub signed_in: bool,
+    pub at: std::time::Instant,
+}
+
+impl ClientHint {
+    fn env_value(&self) -> String {
+        if self.signed_in {
+            format!("{}:signed", self.client)
+        } else {
+            self.client.clone()
+        }
+    }
+
+    /// The hint while it is fresh.
+    pub fn fresh(hint: Option<&ClientHint>, now: std::time::Instant) -> Option<&ClientHint> {
+        hint.filter(|h| now.saturating_duration_since(h.at) < HINT_TTL)
+    }
+
+    /// The hint after a sidecar run: the client that answered, none after a
+    /// failure, unchanged when the run was stopped before it finished.
+    pub fn after(
+        prev: Option<ClientHint>,
+        outcome: &Result<Option<StreamInfo>, String>,
+        now: std::time::Instant,
+    ) -> Option<ClientHint> {
+        match outcome {
+            Ok(Some(info)) => Some(ClientHint { client: info.client.clone(), signed_in: info.signed_in, at: now }),
+            Ok(None) => prev,
+            Err(_) => None,
+        }
+    }
+}
+
 /// Write the embedded script, import map and lockfile to `lib_dir`, replacing
 /// any that differ. Returns the path to the script.
 ///
@@ -76,12 +127,14 @@ pub fn spawn(
     deno: &Path,
     video_id: &str,
     cookies_file: &str,
+    hint: Option<&ClientHint>,
 ) -> Result<std::process::Child, BotError> {
     use std::process::{Command, Stdio};
 
     let mut cmd = Command::new(deno);
     cmd.args([
         "run",
+        V8_FLAGS,
         "--allow-net",
         "--allow-read",
         "--allow-write",
@@ -116,6 +169,9 @@ pub fn spawn(
     // plays from the address that asked for it.
     if crate::net::has_ipv4_route() {
         cmd.env(IPV4_ENV, "1");
+    }
+    if let Some(hint) = hint {
+        cmd.env(HINT_ENV, hint.env_value());
     }
 
     // Deny the child a console so a black window does not appear over the
@@ -215,6 +271,39 @@ pub fn parse_stream_info(stdout: &str) -> Result<StreamInfo, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{ClientHint, StreamInfo, HINT_TTL};
+    use std::time::{Duration, Instant};
+
+    fn answer(client: &str, signed_in: bool) -> Result<Option<StreamInfo>, String> {
+        Ok(Some(StreamInfo { client: client.into(), url: "https://x".into(), content_length: 1, signed_in }))
+    }
+
+    #[test]
+    fn the_client_that_answered_becomes_the_hint() {
+        let now = Instant::now();
+        let hint = ClientHint::after(None, &answer("WEB_CREATOR", true), now).unwrap();
+        assert_eq!(hint.env_value(), "WEB_CREATOR:signed");
+        let hint = ClientHint::after(Some(hint), &answer("VISIONOS", false), now).unwrap();
+        assert_eq!(hint.env_value(), "VISIONOS");
+    }
+
+    #[test]
+    fn a_failure_forgets_the_hint_and_a_stop_keeps_it() {
+        let now = Instant::now();
+        let hint = ClientHint::after(None, &answer("TV_SIMPLY", false), now);
+        assert_eq!(ClientHint::after(hint.clone(), &Ok(None), now), hint, "a stop says nothing about the client");
+        assert_eq!(ClientHint::after(hint, &Err("all clients failed".into()), now), None);
+    }
+
+    #[test]
+    fn an_old_hint_is_not_used() {
+        let then = Instant::now();
+        let hint = ClientHint::after(None, &answer("WEB_CREATOR", true), then);
+        assert!(ClientHint::fresh(hint.as_ref(), then + Duration::from_secs(60)).is_some());
+        assert!(ClientHint::fresh(hint.as_ref(), then + HINT_TTL).is_none());
+        assert!(ClientHint::fresh(None, then).is_none());
+    }
+
     use super::*;
 
     #[test]

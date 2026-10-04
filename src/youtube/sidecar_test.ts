@@ -26,6 +26,7 @@ async function run(
   videoId?: string,
   clients?: string,
   cookies?: string,
+  hint?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const args = [
     "run", "--allow-net", "--allow-read", "--allow-write", "--allow-env",
@@ -35,6 +36,7 @@ async function run(
   if (cookies !== undefined) args.push(cookies);
   const env: Record<string, string> = {};
   if (clients !== undefined) env.TTSPOTIFY_SIDECAR_CLIENTS = clients;
+  if (hint !== undefined) env.TTSPOTIFY_SIDECAR_HINT = hint;
   const out = await new Deno.Command("deno", { args, env, stdout: "piped", stderr: "piped" }).output();
   const decode = (b: Uint8Array) => new TextDecoder().decode(b);
   return { code: out.code, stdout: decode(out.stdout), stderr: decode(out.stderr) };
@@ -119,6 +121,33 @@ Deno.test("a refused client falls through to the next", async () => {
   assertEquals(streamInfo(r.stdout).client, "VISIONOS");
 });
 
+Deno.test("the hinted client is asked first", async () => {
+  const r = await run(TOPIC, "IOS,VISIONOS", undefined, "VISIONOS");
+  assertEquals(r.code, 0, r.stderr);
+  assert(!r.stderr.includes("[sidecar] IOS:"), r.stderr);
+  assertEquals(streamInfo(r.stdout).client, "VISIONOS");
+});
+
+Deno.test("a hinted client that is refused falls back to the usual order", async () => {
+  const r = await run(TOPIC, "IOS,VISIONOS", undefined, "IOS");
+  assertEquals(r.code, 0, r.stderr);
+  assert(r.stderr.includes("[sidecar] IOS:"), r.stderr);
+  assertEquals(streamInfo(r.stdout).client, "VISIONOS");
+});
+
+Deno.test("a signed-in hint without a cookies file is skipped", async () => {
+  const r = await run(TOPIC, undefined, undefined, "WEB_CREATOR:signed");
+  assertEquals(r.code, 0, r.stderr);
+  assert(!r.stderr.includes("(hint)"), r.stderr);
+  assertEquals(streamInfo(r.stdout).signedIn, false);
+});
+
+Deno.test("a junk hint is ignored", async () => {
+  const r = await run(TOPIC, undefined, undefined, "NOT A CLIENT:::");
+  assertEquals(r.code, 0, r.stderr);
+  assertEquals(streamInfo(r.stdout).client, "VISIONOS");
+});
+
 Deno.test("without cookies a refused track is not retried signed in", async () => {
   const r = await run(TOPIC, "-");
   assertEquals(r.code, 1, r.stderr);
@@ -177,6 +206,18 @@ Deno.test({
     const info = streamInfo(r.stdout);
     assertEquals(info.signedIn, true, r.stderr);
     assert(r.stderr.includes("signed in, contentLength="), r.stderr);
+  },
+});
+
+Deno.test({
+  name: "a signed-in hint is tried before the anonymous clients",
+  ignore: !COOKIES,
+  fn: async () => {
+    const r = await run(TOPIC, undefined, COOKIES, "WEB_CREATOR:signed");
+    assertEquals(r.code, 0, r.stderr);
+    assert(r.stderr.includes("client=WEB_CREATOR signed in (hint)"), r.stderr);
+    assert(!r.stderr.includes("client=VISIONOS"), r.stderr);
+    assertEquals(streamInfo(r.stdout).signedIn, true);
   },
 });
 

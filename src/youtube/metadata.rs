@@ -87,6 +87,8 @@ pub struct YouTubeMetadata {
     deno_exe: PathBuf,
     /// Where the sidecar script, its import map and its lockfile are written.
     lib_dir: PathBuf,
+    /// The sidecar client that answered last, tried first next time.
+    client_hint: parking_lot::Mutex<Option<crate::youtube::sidecar::ClientHint>>,
 }
 
 /// `resolve_paths` looks beside the running executable; a test binary runs
@@ -219,6 +221,7 @@ impl YouTubeMetadata {
             cookies_file,
             deno_exe,
             lib_dir,
+            client_hint: parking_lot::Mutex::new(None),
         })
     }
 
@@ -575,7 +578,20 @@ impl YouTubeMetadata {
     /// milliseconds rather than another process spawn.
     pub fn spawn_sidecar(&self, video_id: &str) -> Result<std::process::Child, BotError> {
         let script = crate::youtube::sidecar::ensure_script(&self.lib_dir)?;
-        crate::youtube::sidecar::spawn(&script, &self.deno_exe, video_id, &self.cookies_file)
+        let hint = self.client_hint.lock().clone();
+        let hint = crate::youtube::sidecar::ClientHint::fresh(hint.as_ref(), std::time::Instant::now());
+        crate::youtube::sidecar::spawn(&script, &self.deno_exe, video_id, &self.cookies_file, hint)
+    }
+
+    /// Remember which client answered, for the next sidecar run.
+    pub fn note_sidecar_outcome(&self, outcome: &Result<Option<crate::youtube::sidecar::StreamInfo>, String>) {
+        let mut hint = self.client_hint.lock();
+        *hint = crate::youtube::sidecar::ClientHint::after(hint.take(), outcome, std::time::Instant::now());
+    }
+
+    #[cfg(test)]
+    pub fn client_hint(&self) -> Option<crate::youtube::sidecar::ClientHint> {
+        self.client_hint.lock().clone()
     }
 }
 

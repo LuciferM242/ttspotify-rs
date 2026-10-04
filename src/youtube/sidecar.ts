@@ -42,6 +42,8 @@ const SIGNED_IN_ORDER = ["MWEB", "WEB_CREATOR", "YTMUSIC"];
 /** Overrides the client order; "-" skips them. For tests; unset in production. */
 const CLIENTS_ENV = "TTSPOTIFY_SIDECAR_CLIENTS";
 const SIGNED_IN_CLIENTS_ENV = "TTSPOTIFY_SIDECAR_SIGNED_IN_CLIENTS";
+/** The client that answered last time, tried first: "VISIONOS" or "WEB_CREATOR:signed". */
+const HINT_ENV = "TTSPOTIFY_SIDECAR_HINT";
 /** Set by the bot when the host has IPv4. */
 const IPV4_ENV = "TTSPOTIFY_SIDECAR_IPV4";
 
@@ -372,6 +374,41 @@ function clientOrder(
   });
 }
 
+export type Hint = { client: string; signedIn: boolean };
+
+/** Reads the hint the bot passes; anything malformed is no hint. */
+export function parseHint(raw: string | undefined): Hint | null {
+  const text = raw?.trim();
+  if (!text) return null;
+  const [client, flag, ...rest] = text.split(":");
+  if (!client || rest.length || (flag !== undefined && flag !== "signed")) return null;
+  return { client, signedIn: flag === "signed" };
+}
+
+/**
+ * Puts the hinted client first. An anonymous one moves to the front of its
+ * list; a signed-in one comes out of its list to be tried before every
+ * anonymous client, since a host that needed it last time is refused by them.
+ */
+export function applyHint<T extends [string, unknown]>(
+  hint: Hint | null,
+  order: T[],
+  signedInOrder: T[],
+): { order: T[]; signedFirst: T | null; signedInOrder: T[] } {
+  const pick = (list: T[]) => list.findIndex(([name]) => name === hint?.client);
+  if (hint && !hint.signedIn) {
+    const i = pick(order);
+    if (i > 0) return { order: [order[i], ...order.filter((_, j) => j !== i)], signedFirst: null, signedInOrder };
+  }
+  if (hint?.signedIn) {
+    const i = pick(signedInOrder);
+    if (i >= 0) {
+      return { order, signedFirst: signedInOrder[i], signedInOrder: signedInOrder.filter((_, j) => j !== i) };
+    }
+  }
+  return { order, signedFirst: null, signedInOrder };
+}
+
 async function main(): Promise<number> {
   const [videoId, cookiesPath] = Deno.args;
   if (!videoId) {
@@ -388,6 +425,9 @@ async function main(): Promise<number> {
     log(message(err));
     return 2;
   }
+  const hinted = applyHint(parseHint(Deno.env.get(HINT_ENV)), order, signedInOrder);
+  order = hinted.order;
+  signedInOrder = hinted.signedInOrder;
 
   let yt: Innertube;
   try {
@@ -399,6 +439,26 @@ async function main(): Promise<number> {
   const visitorData: string = yt.session.context.client.visitorData ?? "";
 
   let last = "";
+  // Read only once a signed-in client is about to be tried.
+  let cookie: string | undefined;
+  const loadCookie = async () => cookie ??= cookiesPath ? await loadCookies(cookiesPath) : "";
+  let signedIn: Innertube | undefined;
+  const signedInSession = async () =>
+    signedIn ??= await Innertube.create({ fetch: netFetch, cache: new UniversalCache(false), cookie: await loadCookie() });
+
+  if (hinted.signedFirst && await loadCookie()) {
+    const [client, kind] = hinted.signedFirst;
+    try {
+      const stream = await findStream(await signedInSession(), videoId, client, kind, visitorData);
+      log(`client=${client} signed in (hint), contentLength=${stream.contentLength}`);
+      await writeAnswer({ ...stream, signedIn: true });
+      return 0;
+    } catch (err) {
+      last = `${client} signed in (hint): ${message(err)}`;
+      log(last);
+    }
+  }
+
   for (const [client, kind] of order) {
     try {
       const stream = await findStream(yt, videoId, client, kind, visitorData);
@@ -411,13 +471,12 @@ async function main(): Promise<number> {
     }
   }
 
-  const cookie = cookiesPath ? await loadCookies(cookiesPath) : "";
-  if (cookie) {
+  if (await loadCookie()) {
     try {
-      const signedIn = await Innertube.create({ fetch: netFetch, cache: new UniversalCache(false), cookie });
+      const session = await signedInSession();
       for (const [client, kind] of signedInOrder) {
         try {
-          const stream = await findStream(signedIn, videoId, client, kind, visitorData);
+          const stream = await findStream(session, videoId, client, kind, visitorData);
           log(`client=${client} signed in, contentLength=${stream.contentLength}`);
           await writeAnswer({ ...stream, signedIn: true });
           return 0;
@@ -427,7 +486,7 @@ async function main(): Promise<number> {
         }
       }
       // Expired cookies look like every client refusing; the account page tells them apart.
-      if (!(await accountAnswers(signedIn))) {
+      if (!(await accountAnswers(session))) {
         last = "the cookies file's sign-in was not accepted; export it again";
         log(last);
       }
