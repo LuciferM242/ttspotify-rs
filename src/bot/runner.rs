@@ -1511,7 +1511,6 @@ async fn command_processor(
         pause_flag.store(false, Ordering::Relaxed);
         player.stop();
         youtube_player.stop();
-        crate::tt::audio_inject::flush_audio(client);
         let _ = client.enable_voice_transmission(false);
         audio_reset.store(true, Ordering::Relaxed);
         let mut s = state.lock();
@@ -1533,7 +1532,6 @@ async fn command_processor(
                     pause_flag.store(false, Ordering::Relaxed);
                     player.stop();
                     youtube_player.stop();
-                    crate::tt::audio_inject::flush_audio(client);
                     let _ = client.enable_voice_transmission(false);
                     audio_reset.store(true, Ordering::Relaxed);
                     player.load_track(&uri);
@@ -1558,7 +1556,6 @@ async fn command_processor(
                 pause_flag.store(false, Ordering::Relaxed);
                 player.stop();
                 youtube_player.stop();
-                crate::tt::audio_inject::flush_audio(client);
                 let _ = client.enable_voice_transmission(false);
                 audio_reset.store(true, Ordering::Relaxed);
                 youtube_player.load(uri_str);
@@ -1957,7 +1954,6 @@ async fn command_processor(
             BotCommand::Pause { user_id: _ } => {
                 pause_flag.store(true, Ordering::Relaxed);
                 crate::player::player_for(current_service(&state), &player, &youtube_player).pause();
-                crate::tt::audio_inject::flush_audio(&client);
                 let mut s = state.lock();
                 s.status = PlaybackStatus::Paused;
                 send_event(RunnerEvent::Idle);

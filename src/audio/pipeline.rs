@@ -169,6 +169,9 @@ pub struct AudioPipeline {
     /// frames buffered ahead in the channel).
     pos_ms: Arc<AtomicU32>,
     next_block_time: Option<Instant>,
+    /// Set by a pause, so the resume starts a new stream id the way a
+    /// channel move does.
+    restart_stream: bool,
 }
 
 /// Playback position in ms from the samples injected under the current stream
@@ -223,6 +226,7 @@ impl AudioPipeline {
             sample_index: 0,
             pos_offset_ms: 0,
             next_block_time: None,
+            restart_stream: false,
         }
     }
 
@@ -247,8 +251,8 @@ impl AudioPipeline {
             if self.reset_flag.swap(false, Ordering::Relaxed) {
                 // Drain all old PCM from channel so stale audio isn't injected
                 while self.audio_rx.try_recv().is_ok() {}
-                // Flush any old audio from TeamTalk
-                crate::tt::audio_inject::flush_audio(&self.client);
+                // No flush here: the new stream id retires the old input
+                // stream, and a flush can deadlock the SDK (see audio_inject).
                 // Ensure voice transmission is disabled (like Python bot does before each track)
                 let _ = self.client.enable_voice_transmission(false);
                 // New stream ID for new track (like Python bot: time-based)
@@ -259,6 +263,7 @@ impl AudioPipeline {
                 self.sample_index = 0;
                 self.pos_offset_ms = 0;
                 self.pos_ms.store(0, Ordering::Relaxed);
+                self.restart_stream = false;
                 tracing::info!("Audio pipeline reset for new track (stream_id={})", self.stream_id);
             }
 
@@ -281,6 +286,7 @@ impl AudioPipeline {
                     while self.audio_rx.try_recv().is_ok() {}
                 }
                 self.next_block_time = None;
+                self.restart_stream = true;
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
@@ -288,7 +294,10 @@ impl AudioPipeline {
             // Channel move. Checked AFTER the pause branch (which `continue`s),
             // so a move while paused keeps the flag set and flushes on resume;
             // flushing mid-pause would have nothing to restart.
-            if self.stream_flush_flag.swap(false, Ordering::Relaxed) {
+            // A resume restarts the stream too: the SDK's input stream for the
+            // old id is left behind with its clock running.
+            let moved = self.stream_flush_flag.swap(false, Ordering::Relaxed);
+            if moved || std::mem::take(&mut self.restart_stream) {
                 // Start a NEW input session: new stream id, sample index 0.
                 // The move restarts the voice stream for the destination
                 // channel, and carrying the old session's numbering across it
@@ -302,7 +311,8 @@ impl AudioPipeline {
                 self.prebuffer.rearm();
                 self.next_block_time = None;
                 tracing::info!(
-                    "Audio stream restarted after channel move (new stream_id={}, buffer kept, position {}ms)",
+                    "Audio stream restarted after {} (new stream_id={}, buffer kept, position {}ms)",
+                    if moved { "channel move" } else { "pause" },
                     self.stream_id,
                     self.pos_offset_ms
                 );
