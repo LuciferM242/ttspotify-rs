@@ -1777,7 +1777,7 @@ dependencies = [
 [[package]]
 name = "librespot-audio"
 version = "0.8.0"
-source = "git+https://github.com/librespot-org/librespot?rev=1599145bf2c98660d35b17817b3386767a7e4b42#1599145bf2c98660d35b17817b3386767a7e4b42"
+source = "git+https://github.com/librespot-org/librespot?rev=15e02e86c72d96dd39d548e3749f00abe39ffdde#15e02e86c72d96dd39d548e3749f00abe39ffdde"
 dependencies = [
  "aes",
  "bytes",
@@ -1796,7 +1796,7 @@ dependencies = [
 [[package]]
 name = "librespot-core"
 version = "0.8.0"
-source = "git+https://github.com/librespot-org/librespot?rev=1599145bf2c98660d35b17817b3386767a7e4b42#1599145bf2c98660d35b17817b3386767a7e4b42"
+source = "git+https://github.com/librespot-org/librespot?rev=15e02e86c72d96dd39d548e3749f00abe39ffdde#15e02e86c72d96dd39d548e3749f00abe39ffdde"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -1853,7 +1853,7 @@ dependencies = [
 [[package]]
 name = "librespot-metadata"
 version = "0.8.0"
-source = "git+https://github.com/librespot-org/librespot?rev=1599145bf2c98660d35b17817b3386767a7e4b42#1599145bf2c98660d35b17817b3386767a7e4b42"
+source = "git+https://github.com/librespot-org/librespot?rev=15e02e86c72d96dd39d548e3749f00abe39ffdde#15e02e86c72d96dd39d548e3749f00abe39ffdde"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1870,7 +1870,7 @@ dependencies = [
 [[package]]
 name = "librespot-oauth"
 version = "0.8.0"
-source = "git+https://github.com/librespot-org/librespot?rev=1599145bf2c98660d35b17817b3386767a7e4b42#1599145bf2c98660d35b17817b3386767a7e4b42"
+source = "git+https://github.com/librespot-org/librespot?rev=15e02e86c72d96dd39d548e3749f00abe39ffdde#15e02e86c72d96dd39d548e3749f00abe39ffdde"
 dependencies = [
  "log",
  "oauth2",
@@ -1884,7 +1884,7 @@ dependencies = [
 [[package]]
 name = "librespot-playback"
 version = "0.8.0"
-source = "git+https://github.com/librespot-org/librespot?rev=1599145bf2c98660d35b17817b3386767a7e4b42#1599145bf2c98660d35b17817b3386767a7e4b42"
+source = "git+https://github.com/librespot-org/librespot?rev=15e02e86c72d96dd39d548e3749f00abe39ffdde#15e02e86c72d96dd39d548e3749f00abe39ffdde"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -1905,7 +1905,7 @@ dependencies = [
 [[package]]
 name = "librespot-protocol"
 version = "0.8.0"
-source = "git+https://github.com/librespot-org/librespot?rev=1599145bf2c98660d35b17817b3386767a7e4b42#1599145bf2c98660d35b17817b3386767a7e4b42"
+source = "git+https://github.com/librespot-org/librespot?rev=15e02e86c72d96dd39d548e3749f00abe39ffdde#15e02e86c72d96dd39d548e3749f00abe39ffdde"
 dependencies = [
  "protobuf",
  "protobuf-codegen",
