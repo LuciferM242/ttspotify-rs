@@ -38,6 +38,19 @@ no_track_at_position = No hay pista en la posición {position}
 removed = Eliminado: {name}
 queue_rm_usage = Uso: queue rm <número>
 
+fav_empty = Aún no tienes favoritos. Añade la canción que suena con: fav add
+fav_list_header = Tus favoritos ({count}):
+fav_added = Añadida a tus favoritos con el número {number}: {track}
+fav_already = Ya está en tus favoritos con el número {number}: {track}
+fav_full = Tu lista de favoritos está llena ({max} canciones). Quita algunas primero.
+fav_removed_one = Quitada de tus favoritos: {track}
+fav_removed_many = Se quitaron {count} canciones de tus favoritos.
+fav_not_in_list = No está en tus favoritos: {track}
+fav_no_such_number = No hay favorito número {got}. Tienes {count}.
+fav_usage = Uso: fav | fav add | fav play [números] | fav remove [números]\nLos números se escriben como 1,3,5 o 2:6.
+fav_not_playable = Ninguna de esas se puede reproducir en este bot.
+fav_not_saved = No se pudieron guardar tus favoritos; no se cambió nada.
+
 # Modos
 
 mode_repeat_track = Repetir pista activado
@@ -123,7 +136,7 @@ youtube_not_set_up = YouTube aún no puede reproducir aquí: sus herramientas no
 help_overview_playback = Reproduccion:\n  p <consulta>   Buscar y reproducir una pista, lista o album\n  p               Alternar reproducir/pausar\n  s               Detener y vaciar la cola\n  n               Pista siguiente\n  o               Pista anterior\n  replay          Reiniciar la pista actual\n  c               Informacion de la pista actual\n\nCola:\n  queue           Mostrar la cola\n  queue clear     Quitar las pistas pendientes\n  queue rm <N>    Quitar la pista pendiente N\n\nModos:\n  mode [r|rq|off]     Modo de repeticion\n  shuffle [on|off]    Mezclar las pistas pendientes
 
 # Help lines for radio and liked songs, on both services.
-help_overview_spotify =   radio [on|off]      Activar radio (recomendaciones automaticas)\n  liked               Reproducir tus canciones guardadas (tambien: fav)
+help_overview_spotify =   radio [on|off]      Activar radio (recomendaciones automaticas)\n  liked               Reproducir tus canciones guardadas\n  fav                 Tu propia lista de favoritos (h fav)
 help_overview_library =   library [palabras]  Ver tus listas, o reproducir la que coincida
 
 # The rest of the main help listing: audio, search, service, bot.
@@ -164,7 +177,9 @@ help_search = search <consulta>\n  Buscar y mostrar resultados. Despues:\n  <num
 
 help_radio = radio [on|off]\n  radio on   Activar la radio. Cuando la cola se acaba,\n             busca recomendaciones basadas en el album\n             o la lista de Spotify de origen, o en la\n             ultima pista.\n             No se activa con listas de YouTube.\n  radio off  Desactivar la radio.\n  radio      Ver el estado de la radio.
 
-help_liked = liked / fav\nReproducir tus canciones favoritas del servicio activo.\n  Spotify: tus canciones guardadas.\n  YouTube: tus canciones que te gustan de YouTube Music. Necesita un archivo de cookies con la sesion iniciada.
+help_liked = liked\nReproducir tus canciones favoritas del servicio activo.\n  Spotify: tus canciones guardadas.\n  YouTube: tus canciones que te gustan de YouTube Music. Necesita un archivo de cookies con la sesion iniciada.
+
+help_fav = fav / favorite\nTu propia lista de canciones favoritas, guardada en este bot con tu nombre de usuario.\n  fav              Mostrar tu lista\n  fav add          Anadir la cancion que suena (tambien: fav a)\n  fav play         Reproducir toda la lista (tambien: fav p)\n  fav play 1,3,5   Reproducir solo esos numeros\n  fav play 2:6     Reproducir del 2 al 6\n  fav remove 4     Quitar el numero 4 (tambien: fav r)\n  fav remove       Quitar la cancion que suena\nSe pueden mezclar numeros y rangos: 1,4,7:9
 
 help_link = link / url\nObtener el enlace de la pista actual.\nAbrelo en la aplicacion del servicio o compartelo.
 

@@ -443,6 +443,21 @@ impl PlayerState {
             .collect()
     }
 
+    /// Drop incoming tracks that are playing or still to come. Unlike
+    /// `filter_unqueued`, a track that already played may come back.
+    pub fn filter_not_waiting(&self, tracks: Vec<Track>) -> Vec<Track> {
+        let waiting: std::collections::HashSet<(crate::services::Service, &str)> = self
+            .current()
+            .into_iter()
+            .chain(self.upcoming())
+            .map(|e| (e.track.service(), e.track.id()))
+            .collect();
+        tracks
+            .into_iter()
+            .filter(|t| !waiting.contains(&(t.service(), t.id())))
+            .collect()
+    }
+
     /// Like `filter_unqueued`, but also drops re-releases of songs already
     /// queued (and duplicates inside `tracks` itself).
     ///
@@ -726,6 +741,17 @@ mod tests {
         let fresh = state.filter_unqueued(vec![track("0"), track("new")]);
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].id(), "new");
+    }
+
+    #[test]
+    fn a_played_track_may_be_queued_again_but_one_still_waiting_may_not() {
+        let mut state = PlayerState::new();
+        fill(&mut state, 3);
+        state.advance();
+        // "0" has played, "1" is playing, "2" is still to come.
+        let fresh = state.filter_not_waiting(vec![track("0"), track("1"), track("2"), track("new")]);
+        let ids: Vec<&str> = fresh.iter().map(|t| t.id()).collect();
+        assert_eq!(ids, ["0", "new"]);
     }
 
     #[test]

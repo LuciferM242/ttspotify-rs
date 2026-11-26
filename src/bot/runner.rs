@@ -612,6 +612,9 @@ pub async fn run_bot(
         start_time: std::time::Instant::now(),
         auth: crate::bot::auth::AdminAuth::from_config(&config),
         i18n: i18n.clone(),
+        favorites: Arc::new(parking_lot::Mutex::new(crate::bot::favorites::Favorites::load(
+            crate::bot::favorites::Favorites::path_for(&config_path),
+        ))),
     };
 
     tracing::info!("Bot is ready! Listening for commands...");
@@ -1713,7 +1716,27 @@ async fn command_processor(
                     _ => None,
                 };
                 type ResolveOk = (Vec<crate::track::Track>, Option<BulkRest>, bool, Option<String>);
-                let result: Result<ResolveOk, BotError> = match service {
+                let result: Result<ResolveOk, BotError> = if let PlayRequest::Tracks { tracks: picked, whole_list } = &request {
+                    let mut tracks = picked.clone();
+                    // A bot that has only played YouTube has not opened its
+                    // Spotify session yet, and a Spotify track cannot start
+                    // without one.
+                    let is_spotify = |t: &crate::track::Track| t.service() == crate::services::Service::Spotify;
+                    if tracks.iter().any(is_spotify) {
+                        if let Err(e) = ensure_spotify!() {
+                            // Said even when YouTube favorites remain to
+                            // play, or the Spotify ones vanish unexplained.
+                            reply_t(user_id, Key::SpotifyUnavailable, &[
+                                ("error", crate::bot::commands::user_error(&e)),
+                            ]);
+                            tracks.retain(|t| !is_spotify(t));
+                            if tracks.is_empty() {
+                                continue;
+                            }
+                        }
+                    }
+                    Ok((tracks, None, *whole_list, None))
+                } else { match service {
                     crate::services::Service::Spotify => {
                         if let Err(e) = ensure_spotify!() {
                             reply_t(user_id, Key::SpotifyUnavailable, &[
@@ -1727,6 +1750,7 @@ async fn command_processor(
                                     metadata.resolve(query, search_limit).await
                                 }
                                 PlayRequest::Liked => metadata.liked().await,
+                                PlayRequest::Tracks { .. } => unreachable!("handled above"),
                             }
                         })
                             .map(|r| {
@@ -1740,6 +1764,7 @@ async fn command_processor(
                             PlayRequest::Query(query) => youtube_metadata.resolve_paged(query, search_limit).await,
                             PlayRequest::Liked => youtube_metadata.liked().await,
                             PlayRequest::SpotifyPlaylist(_) => unreachable!("resolved on Spotify"),
+                            PlayRequest::Tracks { .. } => unreachable!("handled above"),
                         };
                         resolved
                             .map(|resolved| match resolved {
@@ -1759,7 +1784,7 @@ async fn command_processor(
                                 }
                             })
                     }
-                };
+                } };
                 match result {
                     Ok((tracks, bulk_rest, is_bulk, context)) => {
                         if tracks.is_empty() {
@@ -1771,8 +1796,10 @@ async fn command_processor(
                         // with a single track) get collection semantics:
                         // dedup against the queue. Radio continues Spotify
                         // sources from their album or playlist.
-                        let is_multi = tracks.len() > 1 || is_bulk;
-                        let source_radio = service == crate::services::Service::Spotify;
+                        let is_multi = !request.is_explicit_picks() && (tracks.len() > 1 || is_bulk);
+                        // Favorites are single tracks, each its own radio seed.
+                        let favorites = matches!(request, PlayRequest::Tracks { .. });
+                        let source_radio = service == crate::services::Service::Spotify || favorites;
                         let tracks_to_add = tracks;
 
                         // Hold lock across idle check + enqueue to prevent race.
@@ -1787,7 +1814,10 @@ async fn command_processor(
                             }
                             // Repeating a bulk source (liked, same playlist)
                             // must not duplicate what's already queued.
-                            let fresh = if is_multi {
+                            let fresh = if is_multi && favorites {
+                                // A list played earlier may be played again.
+                                s.filter_not_waiting(tracks_to_add)
+                            } else if is_multi {
                                 s.filter_unqueued(tracks_to_add)
                             } else {
                                 tracks_to_add

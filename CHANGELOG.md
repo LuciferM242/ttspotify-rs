@@ -4,8 +4,14 @@
 
 ### Added
 - `p` takes a Spotify artist link and plays the artist's top tracks.
+- `fav` keeps a list of favorite tracks for each TeamTalk username, on the
+  bot, with tracks from either service. `fav add` saves the playing track,
+  `fav` shows the list, `fav play` plays all of it or picked numbers
+  (`fav play 1,3,5`, `fav play 2:6`), and `fav remove` takes numbers the same
+  way, or removes the playing track.
 
 ### Changed
+- `fav` no longer plays the account's liked songs; `liked` still does.
 - A new bot's volume cap (`spotifyMaxVolume`) is 100, so `v` takes the full
   range. It was 70. A bot set up earlier keeps the cap saved in its config.
 - A YouTube track starts sooner and its lookup takes less memory. The helper

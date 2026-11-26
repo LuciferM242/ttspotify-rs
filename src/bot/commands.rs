@@ -19,6 +19,9 @@ pub enum PlayRequest {
     /// A playlist uri from the library list. Always Spotify, even after a
     /// switch to another service.
     SpotifyPlaylist(String),
+    /// Tracks already known, from either service: a user's favorites, all of
+    /// them or the numbers they picked.
+    Tracks { tracks: Vec<crate::track::Track>, whole_list: bool },
 }
 
 impl PlayRequest {
@@ -26,8 +29,14 @@ impl PlayRequest {
     pub fn service(&self, active: Service) -> Service {
         match self {
             Self::SpotifyPlaylist(_) => Service::Spotify,
-            Self::Query(_) | Self::Liked => active,
+            Self::Query(_) | Self::Liked | Self::Tracks { .. } => active,
         }
+    }
+
+    /// Tracks named one by one play next, in the order asked for, the way a
+    /// single `p` does. Anything else that brings several is a collection.
+    pub fn is_explicit_picks(&self) -> bool {
+        matches!(self, Self::Tracks { whole_list: false, .. })
     }
 }
 
@@ -422,6 +431,57 @@ pub fn format_library(
     msg
 }
 
+/// What `fav` was asked to do.
+#[derive(Debug, PartialEq)]
+pub enum FavCommand {
+    List,
+    Add,
+    /// The picks as typed, or None for the whole list.
+    Play(Option<String>),
+    /// The picks as typed, or None for the playing track.
+    Remove(Option<String>),
+    Usage,
+}
+
+pub fn parse_fav(args: &str) -> FavCommand {
+    let args = args.trim();
+    let (verb, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+    let rest = rest.trim();
+    let picks = || (!rest.is_empty()).then(|| rest.to_string());
+    match verb.to_lowercase().as_str() {
+        "" | "list" | "l" if rest.is_empty() => FavCommand::List,
+        "add" | "a" if rest.is_empty() => FavCommand::Add,
+        "play" | "p" => FavCommand::Play(picks()),
+        "remove" | "rm" | "r" | "del" | "delete" => FavCommand::Remove(picks()),
+        _ => FavCommand::Usage,
+    }
+}
+
+/// A favorites list under its heading, numbered the way `fav play` and
+/// `fav remove` take the numbers.
+pub fn favorites_display(header: &str, tracks: &[crate::track::Track]) -> String {
+    let mut out = header.to_string();
+    for (i, track) in tracks.iter().enumerate() {
+        let _ = write!(
+            out,
+            "\n  {}. [{}]: {} [{}]",
+            i + 1,
+            track.service().marker(),
+            track.display_name(),
+            track.duration_display()
+        );
+    }
+    out
+}
+
+/// The tracks whose service this bot has.
+pub fn playable_on(
+    tracks: Vec<crate::track::Track>,
+    enabled: crate::config::EnabledServices,
+) -> Vec<crate::track::Track> {
+    tracks.into_iter().filter(|track| enabled.allows(track.service())).collect()
+}
+
 /// Shared resources for command dispatch.
 pub struct CommandDispatcher {
     pub state: SharedState,
@@ -431,6 +491,7 @@ pub struct CommandDispatcher {
     pub start_time: std::time::Instant,
     pub auth: crate::bot::auth::AdminAuth,
     pub i18n: Arc<I18n>,
+    pub favorites: Arc<parking_lot::Mutex<crate::bot::favorites::Favorites>>,
 }
 
 impl CommandDispatcher {
@@ -475,6 +536,125 @@ impl CommandDispatcher {
             }),
             Some(None) => self.reply_t(client, sender_id, Key::InvalidPick, &[]),
             None => self.send(BotCommand::SearchPick { user_id: sender_id, pick: n - 1, user_name }),
+        }
+    }
+
+    /// `fav`: the sender's own list, kept under their username.
+    fn favorites_command(&self, client: &Client, sender_id: i32, username: &str, args: &str) {
+        use crate::bot::favorites::{parse_picks, Added, PickError, MAX_FAVORITES};
+
+        // The numbers typed, or None after telling the user what was wrong.
+        let picked = |text: &str, len: usize| match parse_picks(text, len) {
+            Ok(picks) => Some(picks),
+            Err(PickError::Malformed) => {
+                self.reply_t(client, sender_id, Key::FavUsage, &[]);
+                None
+            }
+            Err(PickError::OutOfRange(got)) => {
+                self.reply_t(client, sender_id, Key::FavNoSuchNumber, &[
+                    ("got", got.to_string()),
+                    ("count", len.to_string()),
+                ]);
+                None
+            }
+        };
+        let playing = || self.state.lock().current().map(|entry| entry.track.clone());
+
+        match parse_fav(args) {
+            FavCommand::Usage => self.reply_t(client, sender_id, Key::FavUsage, &[]),
+            FavCommand::List => {
+                let tracks = self.favorites.lock().list(username);
+                if tracks.is_empty() {
+                    self.reply_t(client, sender_id, Key::FavEmpty, &[]);
+                } else {
+                    let header = self.i18n.tr(sender_id, Key::FavListHeader, &[
+                        ("count", tracks.len().to_string()),
+                    ]);
+                    self.reply(client, sender_id, &favorites_display(&header, &tracks));
+                }
+            }
+            FavCommand::Add => {
+                let Some(track) = playing() else {
+                    self.reply_t(client, sender_id, Key::NothingPlaying, &[]);
+                    return;
+                };
+                let added = self.favorites.lock().add(username, &track);
+                let name = ("track", track.display_name());
+                match added {
+                    Added::New(n) => self.reply_t(client, sender_id, Key::FavAdded, &[
+                        ("number", n.to_string()),
+                        name,
+                    ]),
+                    Added::Already(n) => self.reply_t(client, sender_id, Key::FavAlready, &[
+                        ("number", n.to_string()),
+                        name,
+                    ]),
+                    Added::Full => self.reply_t(client, sender_id, Key::FavFull, &[
+                        ("max", MAX_FAVORITES.to_string()),
+                    ]),
+                    Added::NotSaved => self.reply_t(client, sender_id, Key::FavNotSaved, &[]),
+                }
+            }
+            FavCommand::Play(picks) => {
+                let list = self.favorites.lock().list(username);
+                if list.is_empty() {
+                    self.reply_t(client, sender_id, Key::FavEmpty, &[]);
+                    return;
+                }
+                let whole_list = picks.is_none();
+                let chosen = match picks {
+                    None => list,
+                    Some(text) => match picked(&text, list.len()) {
+                        Some(picks) => picks.iter().map(|n| list[n - 1].clone()).collect(),
+                        None => return,
+                    },
+                };
+                let enabled = self.state.lock().enabled_services;
+                let tracks = playable_on(chosen, enabled);
+                if tracks.is_empty() {
+                    self.reply_t(client, sender_id, Key::FavNotPlayable, &[]);
+                    return;
+                }
+                self.send(BotCommand::SearchAndPlay {
+                    request: PlayRequest::Tracks { tracks, whole_list },
+                    user_id: sender_id,
+                    user_name: format!("User#{sender_id}"),
+                });
+            }
+            FavCommand::Remove(None) => {
+                let Some(track) = playing() else {
+                    self.reply_t(client, sender_id, Key::NothingPlaying, &[]);
+                    return;
+                };
+                let removed = self.favorites.lock().remove_track(username, &track);
+                let key = match removed {
+                    Ok(true) => Key::FavRemovedOne,
+                    Ok(false) => Key::FavNotInList,
+                    Err(_) => Key::FavNotSaved,
+                };
+                self.reply_t(client, sender_id, key, &[("track", track.display_name())]);
+            }
+            FavCommand::Remove(Some(text)) => {
+                let mut favorites = self.favorites.lock();
+                let len = favorites.list(username).len();
+                if len == 0 {
+                    drop(favorites);
+                    self.reply_t(client, sender_id, Key::FavEmpty, &[]);
+                    return;
+                }
+                let Some(picks) = picked(&text, len) else { return };
+                let removed = favorites.remove(username, &picks);
+                drop(favorites);
+                match removed.as_deref() {
+                    Err(_) => self.reply_t(client, sender_id, Key::FavNotSaved, &[]),
+                    Ok([one]) => self.reply_t(client, sender_id, Key::FavRemovedOne, &[
+                        ("track", one.display_name()),
+                    ]),
+                    Ok(many) => self.reply_t(client, sender_id, Key::FavRemovedMany, &[
+                        ("count", many.len().to_string()),
+                    ]),
+                }
+            }
         }
     }
 
@@ -621,7 +801,10 @@ impl CommandDispatcher {
                 self.send(BotCommand::Seek { offset_ms: -86_400_000, user_id: sender_id });
                 self.reply_t(client, sender_id, Key::RestartingTrack, &[]);
             }
-            "liked" | "fav" => {
+            "fav" | "favorite" | "favorites" => {
+                self.favorites_command(client, sender_id, username, args);
+            }
+            "liked" => {
                 self.send(BotCommand::SearchAndPlay {
                     request: PlayRequest::Liked,
                     user_id: sender_id,
@@ -1014,7 +1197,8 @@ impl CommandDispatcher {
                         // Autoplay works on both services now, so the topic
                         // is no longer hidden from YouTube users.
                         "radio" => Key::HelpRadio,
-                        "liked" | "fav" => Key::HelpLiked,
+                        "liked" => Key::HelpLiked,
+                        "fav" | "favorite" | "favorites" => Key::HelpFav,
                         "link" | "url" => Key::HelpLink,
                         "stats" => Key::HelpStats,
                         "jc" => Key::HelpJc,
@@ -1069,6 +1253,117 @@ mod tests {
 
     fn cmd(name: &str, args: &str) -> Input {
         Input::Command { name: name.to_string(), args: args.to_string() }
+    }
+
+    fn yt(id: &str, name: &str, secs: u32) -> crate::track::Track {
+        crate::track::Track::YouTube(crate::youtube::types::YouTubeTrack {
+            id: id.to_string(),
+            name: name.to_string(),
+            artists: vec!["Artist".to_string()],
+            album: String::new(),
+            duration_ms: secs * 1000,
+        })
+    }
+
+    #[rstest]
+    #[case("", FavCommand::List)]
+    #[case("  ", FavCommand::List)]
+    #[case("list", FavCommand::List)]
+    #[case("add", FavCommand::Add)]
+    #[case("a", FavCommand::Add)]
+    #[case("ADD", FavCommand::Add)]
+    #[case("play", FavCommand::Play(None))]
+    #[case("p", FavCommand::Play(None))]
+    #[case("play 1,2,3,5,7", FavCommand::Play(Some("1,2,3,5,7".into())))]
+    #[case("p  2:5 ", FavCommand::Play(Some("2:5".into())))]
+    #[case("play 1, 3", FavCommand::Play(Some("1, 3".into())))]
+    #[case("remove", FavCommand::Remove(None))]
+    #[case("r", FavCommand::Remove(None))]
+    #[case("r 3", FavCommand::Remove(Some("3".into())))]
+    #[case("rm 3", FavCommand::Remove(Some("3".into())))]
+    #[case("remove 1:4", FavCommand::Remove(Some("1:4".into())))]
+    #[case("add something", FavCommand::Usage)]
+    #[case("list 2", FavCommand::Usage)]
+    #[case("1,2", FavCommand::Usage)]
+    #[case("shuffle", FavCommand::Usage)]
+    fn fav_subcommands(#[case] args: &str, #[case] expected: FavCommand) {
+        assert_eq!(parse_fav(args), expected);
+    }
+
+    #[test]
+    fn the_favorites_list_numbers_each_track_from_one() {
+        let shown = favorites_display("Your favorites (2):", &[yt("a", "One", 65), yt("b", "Two", 600)]);
+        assert_eq!(
+            shown,
+            "Your favorites (2):\n  1. [YT]: Artist - One [1:05]\n  2. [YT]: Artist - Two [10:00]"
+        );
+    }
+
+    #[test]
+    fn favorites_from_a_service_the_bot_lacks_are_left_out() {
+        use crate::config::EnabledServices;
+        let sp = crate::track::Track::Spotify(crate::spotify::types::SpotifyTrack {
+            id: "s".into(),
+            name: "Song".into(),
+            artists: vec!["A".into()],
+            album: String::new(),
+            duration_ms: 1000,
+            uri: "spotify:track:s".into(),
+        });
+        let both = vec![sp, yt("y", "Video", 10)];
+        let ids = |enabled| -> Vec<String> {
+            playable_on(both.clone(), enabled).iter().map(|t| t.id().to_string()).collect()
+        };
+        assert_eq!(ids(EnabledServices { spotify: true, youtube: true }), ["s", "y"]);
+        assert_eq!(ids(EnabledServices { spotify: false, youtube: true }), ["y"]);
+        assert_eq!(ids(EnabledServices { spotify: true, youtube: false }), ["s"]);
+    }
+
+    #[test]
+    fn numbered_favorites_are_explicit_and_the_whole_list_is_a_collection() {
+        let tracks = vec![yt("a", "One", 1), yt("b", "Two", 1)];
+        assert!(PlayRequest::Tracks { tracks: tracks.clone(), whole_list: false }.is_explicit_picks());
+        assert!(!PlayRequest::Tracks { tracks, whole_list: true }.is_explicit_picks());
+        assert!(!PlayRequest::Liked.is_explicit_picks());
+        assert!(!PlayRequest::Query("x".into()).is_explicit_picks());
+    }
+
+    #[test]
+    fn help_lists_fav_and_keeps_liked_apart() {
+        let i18n = test_i18n("en");
+        let help = help_text(&i18n, 0, Service::YouTube, false);
+        assert!(help.contains("\n  fav "), "{help}");
+        assert!(!help.contains("also: fav"), "{help}");
+        let topic = i18n.tr(0, Key::HelpFav, &[]);
+        assert!(topic.contains("fav play 2:6") && topic.contains("fav remove"), "{topic}");
+        assert!(!i18n.tr(0, Key::HelpLiked, &[]).contains("fav"));
+    }
+
+    #[rstest]
+    #[case("es")]
+    #[case("pt")]
+    #[case("ru")]
+    #[case("id")]
+    fn every_language_has_the_favorites_strings(#[case] lang: &str) {
+        let en = test_i18n("en");
+        let other = test_i18n(lang);
+        for key in [
+            Key::FavEmpty,
+            Key::FavListHeader,
+            Key::FavAdded,
+            Key::FavAlready,
+            Key::FavFull,
+            Key::FavRemovedOne,
+            Key::FavRemovedMany,
+            Key::FavNotInList,
+            Key::FavNoSuchNumber,
+            Key::FavUsage,
+            Key::FavNotPlayable,
+            Key::FavNotSaved,
+            Key::HelpFav,
+        ] {
+            assert_ne!(other.tr(0, key, &[]), en.tr(0, key, &[]), "{lang} {key:?}");
+        }
     }
 
     #[test]

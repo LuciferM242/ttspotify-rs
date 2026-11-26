@@ -83,6 +83,29 @@ removed = Removed: {name}
 # Shown when queue rm is used incorrectly.
 queue_rm_usage = Usage: queue rm <number>
 
+# Favorites: each user's own list on this bot.
+# Shown when the user's favorites list is empty.
+fav_empty = You have no favorites yet. Add the playing track with: fav add
+# Heading of the favorites list. {count} = how many tracks it holds.
+fav_list_header = Your favorites ({count}):
+# {number} = the track's place in the list, {track} = its name.
+fav_added = Added to your favorites as number {number}: {track}
+fav_already = Already in your favorites as number {number}: {track}
+# {max} = the most tracks a list can hold.
+fav_full = Your favorites are full ({max} tracks). Remove some first.
+fav_removed_one = Removed from your favorites: {track}
+# {count} = how many tracks were removed.
+fav_removed_many = Removed {count} tracks from your favorites.
+# Shown when the playing track is not in the user's favorites.
+fav_not_in_list = Not in your favorites: {track}
+# {got} = the number asked for, {count} = how many the list holds.
+fav_no_such_number = No favorite number {got}. You have {count}.
+fav_usage = Usage: fav | fav add | fav play [numbers] | fav remove [numbers]\nNumbers look like 1,3,5 or 2:6.
+# Shown when every picked favorite is from a service this bot does not have.
+fav_not_playable = None of those can play on this bot.
+# Shown when the favorites file could not be written.
+fav_not_saved = Could not save your favorites; nothing was changed.
+
 # Modes
 
 # Shown when repeat-track mode turns on.
@@ -267,7 +290,7 @@ youtube_not_set_up = YouTube cannot play here yet: its tools are not installed o
 help_overview_playback = Playback:\n  p <query>      Search and play a track, playlist, or album\n  p               Toggle play/pause\n  s               Stop playback and clear queue\n  n               Next track\n  o               Previous track\n  replay          Restart current track\n  c               Show current track info\n\nQueue:\n  queue           Show the queue\n  queue clear     Clear upcoming tracks\n  queue rm <N>    Remove Nth upcoming track\n\nModes:\n  mode [r|rq|off]     Set repeat mode\n  shuffle [on|off]    Shuffle the upcoming tracks
 
 # Help lines for radio and liked songs, on both services.
-help_overview_spotify =   radio [on|off]      Toggle radio (auto-recommendations)\n  liked               Play your liked songs (also: fav)
+help_overview_spotify =   radio [on|off]      Toggle radio (auto-recommendations)\n  liked               Play your liked songs\n  fav                 Your own favorites list (h fav)
 
 # Help line shown only when Spotify is the active service.
 help_overview_library =   library [words]     List your playlists, or play the one matching
@@ -310,7 +333,9 @@ help_search = search <query>\n  Search and show results. Then:\n  <number>   Pic
 
 help_radio = radio [on|off]\n  radio on   Enable radio mode. When the queue runs out,\n             automatically fetches recommendations based\n             on the Spotify album or playlist it came from,\n             or on the last track.\n             Does not trigger for YouTube playlists.\n  radio off  Disable radio mode.\n  radio      Show current radio status.
 
-help_liked = liked / fav\nPlay your liked songs from the active service.\n  Spotify: your Liked Songs.\n  YouTube: your YouTube Music liked songs. Needs a cookies file with a sign-in.
+help_liked = liked\nPlay your liked songs from the active service.\n  Spotify: your Liked Songs.\n  YouTube: your YouTube Music liked songs. Needs a cookies file with a sign-in.
+
+help_fav = fav / favorite\nYour own list of favorite tracks, kept on this bot under your username.\n  fav              Show your list\n  fav add          Add the playing track (also: fav a)\n  fav play         Play the whole list (also: fav p)\n  fav play 1,3,5   Play only those numbers\n  fav play 2:6     Play numbers 2 to 6\n  fav remove 4     Remove number 4 (also: fav r)\n  fav remove       Remove the playing track\nNumbers and ranges can be mixed: 1,4,7:9
 
 help_link = link / url\nGet the URL for the currently playing track.\nOpen it in the service's app or share it with others.
 
