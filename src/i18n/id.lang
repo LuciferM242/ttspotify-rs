@@ -38,6 +38,19 @@ no_track_at_position = Tidak ada trek di posisi {position}
 removed = Dihapus: {name}
 queue_rm_usage = Penggunaan: queue rm <nomor>
 
+fav_empty = Anda belum punya favorit. Tambahkan lagu yang sedang diputar dengan: fav add
+fav_list_header = Favorit Anda ({count}):
+fav_added = Ditambahkan ke favorit Anda sebagai nomor {number}: {track}
+fav_already = Sudah ada di favorit Anda sebagai nomor {number}: {track}
+fav_full = Daftar favorit Anda penuh ({max} lagu). Hapus beberapa dulu.
+fav_removed_one = Dihapus dari favorit Anda: {track}
+fav_removed_many = {count} lagu dihapus dari favorit Anda.
+fav_not_in_list = Tidak ada di favorit Anda: {track}
+fav_no_such_number = Tidak ada favorit nomor {got}. Anda punya {count}.
+fav_usage = Penggunaan: fav | fav add | fav play [nomor] | fav remove [nomor]\nNomor ditulis seperti 1,3,5 atau 2:6.
+fav_not_playable = Tidak satu pun bisa diputar di bot ini.
+fav_not_saved = Favorit Anda tidak dapat disimpan; tidak ada yang diubah.
+
 # Mode
 
 mode_repeat_track = Ulangi trek diaktifkan
@@ -115,7 +128,7 @@ youtube_not_set_up = YouTube belum bisa diputar di sini: alatnya belum terpasang
 
 help_overview_playback = Pemutaran:\n  p <pencarian>  Cari dan putar trek, playlist, atau album\n  p               Beralih putar/jeda\n  s               Hentikan pemutaran dan kosongkan antrean\n  n               Trek berikutnya\n  o               Trek sebelumnya\n  replay          Mulai ulang trek saat ini\n  c               Tampilkan info trek saat ini\n\nAntrean:\n  queue           Tampilkan antrean\n  queue clear     Hapus trek mendatang\n  queue rm <N>    Hapus trek mendatang ke-N\n\nMode:\n  mode [r|rq|off]     Atur mode pengulangan\n  shuffle [on|off]    Acak trek mendatang
 
-help_overview_spotify =   radio [on|off]      Beralih radio (rekomendasi otomatis)\n  liked               Putar lagu yang disukai (juga: fav)
+help_overview_spotify =   radio [on|off]      Beralih radio (rekomendasi otomatis)\n  liked               Putar lagu yang disukai\n  fav                 Daftar favorit Anda sendiri (h fav)
 help_overview_library =   library [kata]      Tampilkan playlist Anda, atau putar yang cocok
 
 help_overview_rest = \nAudio:\n  v [0-100]       Lihat atau atur volume\n  sf/sb [N]       Maju/mundur N detik\n  seek <N>        Lompat ke detik ke-N trek\n\nPencarian:\n  search <pencarian>  Cari dan pilih dari hasil\n  <nomor>         Pilih hasil pencarian\n  a / cancel      Batalkan pencarian\n\nLayanan:\n  /sp             Beralih ke Spotify\n  /yt             Beralih ke YouTube\n\nBot:\n  link         Dapatkan URL trek saat ini\n  stats        Tampilkan waktu aktif dan statistik sesi\n  lang         Lihat atau atur bahasa Anda\n  cn <nama>    Ubah nama panggilan\n  gender       Atur jenis kelamin bot\n  info         Info bot
@@ -151,7 +164,9 @@ help_seek = sf / sb [detik]\n  sf         Maju 10 detik (bawaan)\n  sb         M
 help_search = search <pencarian>\n  Cari dan tampilkan hasil. Kemudian:\n  <nomor>    Pilih hasil untuk diputar/diantrekan\n  a / cancel Batalkan hasil pencarian\nContoh:\n  search photograph\n  2          Putar hasil ke-2
 
 help_radio = radio [on|off]\n  radio on   Aktifkan mode radio. Ketika antrean habis,\n             secara otomatis mengambil rekomendasi berdasarkan\n             album atau playlist Spotify asalnya,\n             atau trek terakhir.\n             Tidak berlaku untuk playlist YouTube.\n  radio off  Nonaktifkan mode radio.\n  radio      Tampilkan status radio saat ini.
-help_liked = liked / fav\nPutar lagu yang disukai dari layanan aktif.\n  Spotify: Lagu yang Disukai Anda.\n  YouTube: lagu yang disukai di YouTube Music. Memerlukan file cookies dengan sesi masuk.
+help_liked = liked\nPutar lagu yang disukai dari layanan aktif.\n  Spotify: Lagu yang Disukai Anda.\n  YouTube: lagu yang disukai di YouTube Music. Memerlukan file cookies dengan sesi masuk.
+
+help_fav = fav / favorite\nDaftar lagu favorit Anda sendiri, disimpan di bot ini dengan nama pengguna Anda.\n  fav              Tampilkan daftar Anda\n  fav add          Tambahkan lagu yang sedang diputar (juga: fav a)\n  fav play         Putar seluruh daftar (juga: fav p)\n  fav play 1,3,5   Putar hanya nomor itu\n  fav play 2:6     Putar nomor 2 sampai 6\n  fav remove 4     Hapus nomor 4 (juga: fav r)\n  fav remove       Hapus lagu yang sedang diputar\nNomor dan rentang bisa digabung: 1,4,7:9
 
 help_link = link / url\nDapatkan URL untuk trek yang sedang diputar.\nBuka di aplikasi layanan atau bagikan dengan orang lain.
 

@@ -341,7 +341,11 @@ Send these to the bot in a **private message** — it only responds to PMs, not 
 | `search <query>` | Search, then type a number to pick (`a` to cancel) |
 | `pick <N>` | Pick from the last search by number |
 | `radio [on\|off]` | Toggle recommendations when the queue runs out (autoplay on YouTube) |
-| `liked` | Play your liked songs: Spotify Liked Songs, or YouTube Music liked songs when a cookies file is set (alias: `fav`) |
+| `liked` | Play your liked songs: Spotify Liked Songs, or YouTube Music liked songs when a cookies file is set |
+| `fav` | Show your own favorites: a list the bot keeps for your TeamTalk username, with tracks from either service (alias: `favorite`) |
+| `fav add` | Add the playing track to your favorites (alias: `fav a`) |
+| `fav play [numbers]` | Play your favorites: all of them, or only the numbers given, such as `1,3,5`, `2:6` or `1,4,7:9` (alias: `fav p`) |
+| `fav remove [numbers]` | Remove those numbers from your favorites, or the playing track when no number is given (alias: `fav r`) |
 | `library [words]` | List your Spotify playlists, then type a number to play one; with words, only the playlists matching them, and a single match plays straight away (alias: `lib`, Spotify only) |
 | `sp` / `yt` | Switch between Spotify and YouTube |
 | `link` | URL of the current track |
