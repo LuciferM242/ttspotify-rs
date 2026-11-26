@@ -623,7 +623,7 @@ impl Default for BotConfig {
             normalisation_knee_db: 5.0,
 
             volume: 50,
-            max_volume: 70,
+            max_volume: 100,
             jitter_buffer_ms: 400,
             volume_ramp_step: 0.03,
 
@@ -1363,6 +1363,11 @@ two"), Some("onetwo".to_string()));
     fn validate_default_config_is_clean() {
         let mut cfg = BotConfig::default();
         assert!(cfg.validate().is_empty(), "default config should need no corrections");
+    }
+
+    #[test]
+    fn a_new_bot_has_no_volume_cap() {
+        assert_eq!(BotConfig::default().max_volume, 100);
     }
 
     #[test]
