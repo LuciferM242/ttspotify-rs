@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- `p` takes a Spotify artist link and plays the artist's top tracks.
+
 ### Fixed
 - YouTube works on hosts whose IPv6 range YouTube does not serve ("not
   available in your area", empty searches, every video unavailable): when the
