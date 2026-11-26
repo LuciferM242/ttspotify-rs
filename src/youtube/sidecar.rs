@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn the_lockfile_pins_the_versions_we_tested() {
-        for pinned in ["youtubei.js@18.0.0", "bgutils-js@3.2.0", "jsdom@25.0.1"] {
+        for pinned in ["youtubei.js@18.3.0", "bgutils-js@3.2.0", "jsdom@25.0.1"] {
             assert!(
                 DENO_LOCK.contains(pinned),
                 "lockfile no longer pins {pinned}; regenerate it deliberately, \
