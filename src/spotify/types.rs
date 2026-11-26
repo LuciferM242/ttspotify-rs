@@ -38,6 +38,8 @@ pub enum SpotifyRef {
     Track(String),
     Album(String),
     Playlist(String),
+    /// Plays as the artist's top tracks.
+    Artist(String),
     /// The user's Liked Songs collection (internal sentinel, no ID).
     Liked,
 }
@@ -47,9 +49,11 @@ pub enum SpotifyRef {
 /// - spotify:track:ID
 /// - spotify:album:ID
 /// - spotify:playlist:ID
+/// - spotify:artist:ID
 /// - https://open.spotify.com/track/ID?si=...
 /// - https://open.spotify.com/album/ID
 /// - https://open.spotify.com/playlist/ID
+/// - https://open.spotify.com/artist/ID
 /// - https://open.spotify.com/intl-de/track/ID (localized share links)
 /// - https://open.spotify.com/embed/track/ID
 pub fn parse_spotify_ref(input: &str) -> Option<SpotifyRef> {
@@ -64,6 +68,7 @@ pub fn parse_spotify_ref(input: &str) -> Option<SpotifyRef> {
                 "track" => Some(SpotifyRef::Track(id)),
                 "album" => Some(SpotifyRef::Album(id)),
                 "playlist" => Some(SpotifyRef::Playlist(id)),
+                "artist" => Some(SpotifyRef::Artist(id)),
                 "collection" if id == "liked" => Some(SpotifyRef::Liked),
                 _ => None,
             };
@@ -75,7 +80,7 @@ pub fn parse_spotify_ref(input: &str) -> Option<SpotifyRef> {
     // and share/embed widgets prefix `embed/`; both must be skipped.
     static SPOTIFY_URL_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"https?://open\.spotify\.com/(?:intl-[a-z0-9-]+/)?(?:embed/)?(track|album|playlist)/([a-zA-Z0-9]+)",
+            r"https?://open\.spotify\.com/(?:intl-[a-z0-9-]+/)?(?:embed/)?(track|album|playlist|artist)/([a-zA-Z0-9]+)",
         )
         .unwrap()
     });
@@ -87,6 +92,7 @@ pub fn parse_spotify_ref(input: &str) -> Option<SpotifyRef> {
             "track" => Some(SpotifyRef::Track(id)),
             "album" => Some(SpotifyRef::Album(id)),
             "playlist" => Some(SpotifyRef::Playlist(id)),
+            "artist" => Some(SpotifyRef::Artist(id)),
             _ => None,
         };
     }
@@ -208,9 +214,31 @@ mod tests {
 
     #[test]
     fn parse_uri_unsupported_kind_returns_none() {
-        // Unsupported URI types (artist, episode, show) → None.
-        assert!(parse_spotify_ref("spotify:artist:x").is_none());
         assert!(parse_spotify_ref("spotify:episode:x").is_none());
+        assert!(parse_spotify_ref("spotify:show:x").is_none());
+    }
+
+    #[test]
+    fn parse_uri_artist() {
+        match parse_spotify_ref("spotify:artist:0OdUWJ0sBjDrqHygGUXeCF") {
+            Some(SpotifyRef::Artist(id)) => assert_eq!(id, "0OdUWJ0sBjDrqHygGUXeCF"),
+            other => panic!("expected Artist, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_url_artist_in_every_link_form() {
+        for link in [
+            "https://open.spotify.com/artist/0OdUWJ0sBjDrqHygGUXeCF",
+            "https://open.spotify.com/artist/0OdUWJ0sBjDrqHygGUXeCF?si=abc",
+            "https://open.spotify.com/intl-de/artist/0OdUWJ0sBjDrqHygGUXeCF",
+            "https://open.spotify.com/embed/artist/0OdUWJ0sBjDrqHygGUXeCF",
+        ] {
+            match parse_spotify_ref(link) {
+                Some(SpotifyRef::Artist(id)) => assert_eq!(id, "0OdUWJ0sBjDrqHygGUXeCF", "{link}"),
+                other => panic!("expected Artist for {link}, got {other:?}"),
+            }
+        }
     }
 
     // -- parse_spotify_ref: URL form --

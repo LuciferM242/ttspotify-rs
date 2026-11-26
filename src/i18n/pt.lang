@@ -138,7 +138,7 @@ help_overview_footer = \nServico ativo: {service}\nDigite h <comando> para ajuda
 # Shown for an unrecognised command or help topic.
 help_unknown = Comando desconhecido. Digite h para ver a lista de comandos.
 
-help_play = p / play\n  p <consulta>  Buscar e tocar o primeiro resultado.\n                Se ja estiver tocando, a faixa vai para a fila.\n                Aceita nomes, links de faixas, playlists e albuns.\n  p             Sem consulta, alterna tocar/pausar.\n                Pausado: retoma. Tocando: pausa.\nExemplos:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
+help_play = p / play\n  p <consulta>  Buscar e tocar o primeiro resultado.\n                Se ja estiver tocando, a faixa vai para a fila.\n                Aceita nomes, links de faixas, playlists e albuns.\n                Um link de artista do Spotify toca as faixas mais populares dele.\n  p             Sem consulta, alterna tocar/pausar.\n                Pausado: retoma. Tocando: pausa.\nExemplos:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
 
 help_stop = s / stop\nParar a reproducao e limpar a fila.
 

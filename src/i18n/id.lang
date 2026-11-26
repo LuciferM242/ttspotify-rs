@@ -126,7 +126,7 @@ help_overview_footer = \nLayanan aktif: {service}\nKetik h <perintah> untuk bant
 
 help_unknown = Perintah tidak dikenal. Ketik h untuk daftar perintah.
 
-help_play = p / play\n  p <pencarian>  Cari dan putar hasil pertama.\n                 Jika sedang memutar, trek akan masuk antrean.\n                 Menerima nama trek, URL trek, URL playlist, URL album.\n  p              Beralih putar/jeda jika tidak ada pencarian.\n                 Jika dijeda: lanjutkan. Jika memutar: jeda.\nContoh:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
+help_play = p / play\n  p <pencarian>  Cari dan putar hasil pertama.\n                 Jika sedang memutar, trek akan masuk antrean.\n                 Menerima nama trek, URL trek, URL playlist, URL album.\n                 URL artis Spotify memutar trek teratas artis tersebut.\n  p              Beralih putar/jeda jika tidak ada pencarian.\n                 Jika dijeda: lanjutkan. Jika memutar: jeda.\nContoh:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
 
 help_stop = s / stop\nHentikan pemutaran dan kosongkan antrean.
 
