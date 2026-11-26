@@ -227,6 +227,16 @@ fn resolve_stream(
     video_id: &str,
     stop: Option<&AtomicBool>,
 ) -> Result<Option<StreamInfo>, String> {
+    let outcome = run_sidecar(metadata, video_id, stop);
+    metadata.note_sidecar_outcome(&outcome);
+    outcome
+}
+
+fn run_sidecar(
+    metadata: &YouTubeMetadata,
+    video_id: &str,
+    stop: Option<&AtomicBool>,
+) -> Result<Option<StreamInfo>, String> {
     let mut child = metadata
         .spawn_sidecar(video_id)
         .map_err(|e| format!("sidecar spawn: {e}"))?;
@@ -1294,6 +1304,31 @@ mod tests {
         );
         let err = resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap_err();
         assert_eq!(err, "all clients failed: VISIONOS refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_client_that_answered_is_hinted_next_time_and_forgotten_after_a_failure() {
+        let dir = scratch("sidecar_hint");
+        let meta = fake_runtime(
+            &dir,
+            "@echo off\r\necho %*> \"%~dp0args.txt\"\r\necho [%TTSPOTIFY_SIDECAR_HINT%]> \"%~dp0hint.txt\"\r\necho {\"client\":\"WEB_CREATOR\",\"url\":\"https://a\",\"contentLength\":5,\"signedIn\":true}\r\n",
+            "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/args.txt\"\necho \"[$TTSPOTIFY_SIDECAR_HINT]\" > \"$(dirname \"$0\")/hint.txt\"\necho '{\"client\":\"WEB_CREATOR\",\"url\":\"https://a\",\"contentLength\":5,\"signedIn\":true}'\n",
+        );
+        let said = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap().trim().to_string();
+
+        resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap();
+        assert_eq!(said("hint.txt"), "[]", "nothing has answered yet");
+        assert!(said("args.txt").contains("--v8-flags=--max-semi-space-size=1,--lite-mode"), "{}", said("args.txt"));
+
+        resolve_stream(&meta, "dQw4w9WgXcQ", None).unwrap();
+        assert_eq!(said("hint.txt"), "[WEB_CREATOR:signed]");
+
+        let deno = if cfg!(windows) { dir.join("deno.cmd") } else { dir.join("deno") };
+        let failing = if cfg!(windows) { "@echo off\r\nexit /b 1\r\n" } else { "#!/bin/sh\nexit 1\n" };
+        std::fs::write(&deno, failing).unwrap();
+        assert!(resolve_stream(&meta, "dQw4w9WgXcQ", None).is_err());
+        assert_eq!(meta.client_hint(), None, "a failed run must not keep steering the next one");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

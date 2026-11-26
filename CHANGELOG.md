@@ -8,6 +8,9 @@
 ### Changed
 - A new bot's volume cap (`spotifyMaxVolume`) is 100, so `v` takes the full
   range. It was 70. A bot set up earlier keeps the cap saved in its config.
+- A YouTube track starts sooner and its lookup takes less memory. The helper
+  ships as one file, runs lighter, and asks first the YouTube client that
+  answered the last track.
 
 ### Fixed
 - YouTube works on hosts whose IPv6 range YouTube does not serve ("not

@@ -276,7 +276,7 @@ pub fn report() {
     let paths = crate::youtube::setup::resolve_paths().ok();
     let script_present = paths
         .as_ref()
-        .map(|p| p.lib_dir.join(crate::youtube::sidecar::SCRIPT_NAME).is_file())
+        .map(|p| crate::youtube::sidecar::script_present(&p.lib_dir))
         .unwrap_or(false);
     println!(
         "  JavaScript runtime: {}",

@@ -143,6 +143,11 @@ fn check_youtube_tools(mode: Mode) {
         return;
     };
     if setup::is_installed(&paths) {
+        // This version's sidecar, written now rather than before the first
+        // track, so the tools dir is current as soon as the update lands.
+        if let Err(e) = crate::youtube::sidecar::ensure_script(&paths.lib_dir) {
+            tracing::warn!("Could not write the YouTube sidecar: {e}");
+        }
         // The yt-dlp tools can outlive the upgrade: they stay while a bot is
         // still on the old version, and a bot starting on this one is what
         // notices they are free to go.
