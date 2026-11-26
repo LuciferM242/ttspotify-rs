@@ -12,7 +12,8 @@ configure on the audio side — install it, point it at a server, and it plays.
 
 ### Spotify
 
-Tracks, albums, playlists, search, and radio recommendations.
+Tracks, albums, playlists, an artist's top tracks, search, and radio
+recommendations.
 
 > A **Spotify Premium** account is required — free accounts will not work.
 
@@ -322,7 +323,7 @@ Send these to the bot in a **private message** — it only responds to PMs, not 
 
 | Command | Description |
 |---|---|
-| `p <query>` | Search and play a track, playlist, or album — a track you name plays next, ahead of a playlist or radio |
+| `p <query>` | Search and play a track, playlist, or album; a Spotify artist link plays the artist's top tracks — a track you name plays next, ahead of a playlist or radio |
 | `p` | Toggle play / pause |
 | `s` | Stop and clear the queue |
 | `n` | Next track |

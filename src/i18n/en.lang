@@ -284,7 +284,7 @@ help_overview_footer = \nActive service: {service}\nType h <command> for detaile
 # Shown for an unrecognised command or help topic.
 help_unknown = Unknown command. Type h for the command list.
 
-help_play = p / play\n  p <query>   Search and play the first result.\n              If already playing, queues the track instead.\n              Accepts track names, track URLs, playlist URLs, album URLs.\n  p           Toggle play/pause when no query given.\n              If paused: resumes. If playing: pauses.\nExamples:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
+help_play = p / play\n  p <query>   Search and play the first result.\n              If already playing, queues the track instead.\n              Accepts track names, track URLs, playlist URLs, album URLs.\n              A Spotify artist URL plays the artist's top tracks.\n  p           Toggle play/pause when no query given.\n              If paused: resumes. If playing: pauses.\nExamples:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
 
 help_stop = s / stop\nStop playback and clear the queue.
 

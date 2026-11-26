@@ -138,7 +138,7 @@ help_overview_footer = \nServicio activo: {service}\nEscribe h <comando> para ay
 # Shown for an unrecognised command or help topic.
 help_unknown = Comando desconocido. Escribe h para ver la lista de comandos.
 
-help_play = p / play\n  p <consulta>  Buscar y reproducir el primer resultado.\n                Si ya suena algo, la pista se anade a la cola.\n                Acepta nombres, enlaces de pistas, listas y albumes.\n  p             Sin consulta, alterna reproducir/pausar.\n                En pausa: reanuda. Sonando: pausa.\nEjemplos:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
+help_play = p / play\n  p <consulta>  Buscar y reproducir el primer resultado.\n                Si ya suena algo, la pista se anade a la cola.\n                Acepta nombres, enlaces de pistas, listas y albumes.\n                Un enlace de artista de Spotify reproduce sus pistas mas populares.\n  p             Sin consulta, alterna reproducir/pausar.\n                En pausa: reanuda. Sonando: pausa.\nEjemplos:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
 
 help_stop = s / stop\nDetener la reproduccion y vaciar la cola.
 
