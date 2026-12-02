@@ -104,6 +104,10 @@ moka = { version = "0.12", features = ["sync"] }
 crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
 base64 = "0.22"
 
+[features]
+# Fault injection for the local live tests; never on in a release build.
+live-hooks = []
+
 [dev-dependencies]
 # Property tests over the queue: the index-drift class of bug that example
 # tests keep missing.

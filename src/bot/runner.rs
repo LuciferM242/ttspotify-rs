@@ -400,6 +400,8 @@ pub async fn run_bot(
     // carries the tag over itself; without it every line it logs would land in
     // the tray's log instead of this bot's.
     let pipeline_bot = crate::bot::identity::current_bot();
+    let sdk_watch = Arc::new(crate::tt::sdk_watch::SdkWatch::new());
+    let pipeline_watch = sdk_watch.clone();
     std::thread::spawn(move || {
         crate::bot::identity::set_current_bot(pipeline_bot);
         let mut pipeline = crate::audio::pipeline::AudioPipeline::new(
@@ -414,6 +416,7 @@ pub async fn run_bot(
             pipeline_recovery_drain,
             pipeline_shutdown,
             pipeline_pos,
+            pipeline_watch,
             &pipeline_config,
         );
         pipeline.run();
@@ -656,7 +659,7 @@ pub async fn run_bot(
     // systemd Restart=) can recover with a fresh client instead of the bot
     // becoming a silent zombie polling a dead connection forever.
     const RECONNECT_DEADLINE: Duration = Duration::from_secs(360);
-    let reconnect_exhausted = tokio::task::spawn_blocking(move || -> bool {
+    let event_loop = tokio::task::spawn_blocking(move || -> bool {
         // `Some(instant)` while disconnected, cleared on successful re-login.
         let mut disconnected_since: Option<Instant> = None;
         loop {
@@ -805,7 +808,26 @@ pub async fn run_bot(
                 }
             }
         }
-    }).await.map_err(|e| BotError::TeamTalk(format!("Event loop failed: {e}")))?;
+    });
+    let reconnect_exhausted = tokio::select! {
+        done = event_loop => done.map_err(|e| BotError::TeamTalk(format!("Event loop failed: {e}")))?,
+        () = sdk_watch.stall() => {
+            tracing::error!(
+                "TeamTalk SDK audio insert stuck for {}s; abandoning the frozen client",
+                crate::tt::sdk_watch::STALL_LIMIT.as_secs()
+            );
+            local_shutdown.store(true, Ordering::Relaxed);
+            // Lets the event loop thread leave if it is still polling.
+            *exit_reason.lock() = Some(BotExit::Restart);
+            processor_handle.abort();
+            event_loop_handle.abort();
+            // No disconnect: every call on the frozen client blocks for good.
+            // The stuck pipeline thread keeps the client alive, so it is never
+            // closed either. Let the log writer catch up before a CLI exit.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            return Err(BotError::TeamTalk("the client stopped responding".into()));
+        }
+    };
 
     // Tear down the pipeline thread on every exit path (the shared `shutdown`
     // may be untouched — e.g. reconnect-exhausted, where the supervisor still

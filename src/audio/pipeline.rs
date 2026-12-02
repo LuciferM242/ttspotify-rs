@@ -9,6 +9,7 @@ use teamtalk::Client;
 use crate::audio::volume::VolumeController;
 use crate::config::BotConfig;
 use crate::tt::audio_inject;
+use crate::tt::sdk_watch::SdkWatch;
 
 /// Use librespot's native sample rate - no resampling needed
 const SAMPLE_RATE: i32 = 44100;
@@ -152,6 +153,8 @@ pub struct AudioPipeline {
     /// paused buffer is preserved exactly as before.
     recovery_drain_flag: Arc<AtomicBool>,
     shutdown_flag: Arc<AtomicBool>,
+    /// Marks each SDK call in flight, so the runner can tell a frozen client.
+    sdk_watch: Arc<SdkWatch>,
     volume_controller: VolumeController,
     framer: Framer,
     prebuffer: PrebufferGate,
@@ -197,6 +200,7 @@ impl AudioPipeline {
         recovery_drain_flag: Arc<AtomicBool>,
         shutdown_flag: Arc<AtomicBool>,
         pos_ms: Arc<AtomicU32>,
+        sdk_watch: Arc<SdkWatch>,
         config: &BotConfig,
     ) -> Self {
         // Seeded at the configured volume: the pre-seed constructor started
@@ -218,6 +222,7 @@ impl AudioPipeline {
             recovery_drain_flag,
             shutdown_flag,
             pos_ms,
+            sdk_watch,
             volume_controller,
             framer: Framer::new(FRAME_SIZE * 4),
             prebuffer: PrebufferGate::new(config.jitter_buffer_ms),
@@ -254,7 +259,10 @@ impl AudioPipeline {
                 // No flush here: the new stream id retires the old input
                 // stream, and a flush can deadlock the SDK (see audio_inject).
                 // Ensure voice transmission is disabled (like Python bot does before each track)
-                let _ = self.client.enable_voice_transmission(false);
+                {
+                    let _call = self.sdk_watch.enter();
+                    let _ = self.client.enable_voice_transmission(false);
+                }
                 // New stream ID for new track (like Python bot: time-based)
                 self.stream_id = new_stream_id();
                 self.framer.clear();
@@ -384,14 +392,17 @@ impl AudioPipeline {
                 // which back-pressures the whole producer chain.
                 const MAX_INJECT_RETRIES: u32 = 20;
                 let mut retries = 0u32;
-                while !audio_inject::inject_audio_block(
-                    &self.client,
-                    &self.frame_buf,
-                    SAMPLE_RATE,
-                    CHANNELS,
-                    self.stream_id,
-                    self.sample_index,
-                ) {
+                while !{
+                    let _call = self.sdk_watch.enter();
+                    audio_inject::inject_audio_block(
+                        &self.client,
+                        &self.frame_buf,
+                        SAMPLE_RATE,
+                        CHANNELS,
+                        self.stream_id,
+                        self.sample_index,
+                    )
+                } {
                     retries += 1;
                     if self.shutdown_flag.load(Ordering::Relaxed) {
                         break;
