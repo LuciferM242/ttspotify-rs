@@ -19,6 +19,12 @@
   answered the last track.
 
 ### Fixed
+- The bot no longer freezes at a track change. Now and then the TeamTalk
+  client locked up as one track ended and the next began, and the bot went
+  silent and stopped answering until it was restarted.
+- If the TeamTalk client ever locks up anyway, the bot notices within 15
+  seconds and starts over with a new connection: by itself in the tray, and
+  through its service on Linux.
 - YouTube works on hosts whose IPv6 range YouTube does not serve ("not
   available in your area", empty searches, every video unavailable): when the
   host has IPv4, search, the YouTube helper and downloads all go over IPv4.
