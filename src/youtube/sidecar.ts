@@ -4,7 +4,7 @@
 // Exit 0 found, 1 failed, 2 usage.
 import { Innertube, Platform, UniversalCache } from "youtubei.js";
 // Types only; bgutils-js is loaded at runtime only when a token is needed.
-import type { BG as BGTypes } from "bgutils-js";
+import type { WebPoSignalOutput } from "bgutils-js/shared-types";
 
 // Required: without an evaluator every ciphered client fails.
 // deno-lint-ignore require-await
@@ -197,18 +197,19 @@ async function accountAnswers(yt: Innertube): Promise<boolean> {
 class RefusedError extends Error {}
 
 type Minter = { mintAsWebsafeString(identifier: string): Promise<string> };
-type SignalOutput = NonNullable<Parameters<typeof BGTypes.WebPoMinter.create>[1]>;
 
 let minter: Promise<Minter> | null = null;
 
 /** One BotGuard attestation, made only when a client needs a token. */
-function getMinter(visitorData: string): Promise<Minter> {
-  minter ??= createMinter(visitorData);
+function getMinter(): Promise<Minter> {
+  minter ??= createMinter();
   return minter;
 }
 
-async function createMinter(visitorData: string): Promise<Minter> {
-  const { BG, USER_AGENT, buildURL, getHeaders } = await import("bgutils-js");
+async function createMinter(): Promise<Minter> {
+  const { BotGuardClient, getChallenge } = await import("bgutils-js/botguard");
+  const { WebPoMinter } = await import("bgutils-js/webpo");
+  const { USER_AGENT, buildURL, getHeaders } = await import("bgutils-js/utils");
   const { JSDOM } = await import("jsdom");
 
   // BotGuard rejects a hand-rolled DOM stub; jsdom is required.
@@ -228,15 +229,10 @@ async function createMinter(visitorData: string): Promise<Minter> {
     Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator });
   }
 
-  const bgConfig = {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => netFetch(input, init),
-    globalObj: globalThis,
+  const challenge = await getChallenge({
     requestKey: REQUEST_KEY,
-    identifier: visitorData,
-  };
-
-  // deno-lint-ignore no-explicit-any
-  const challenge = await BG.Challenge.create(bgConfig as any);
+    fetchFunction: (input: RequestInfo | URL, init?: RequestInit) => netFetch(input, init),
+  });
   if (!challenge) throw new Error("BotGuard returned no challenge");
 
   const interpreter = challenge.interpreterJavascript
@@ -244,13 +240,12 @@ async function createMinter(visitorData: string): Promise<Minter> {
   if (!interpreter) throw new Error("BotGuard returned no interpreter");
   new Function(interpreter)();
 
-  // Not BG.PoToken.generate: it discards the minter after one token.
-  const botguard = await BG.BotGuardClient.create({
+  const botguard = await BotGuardClient.create({
     program: challenge.program,
     globalName: challenge.globalName,
-    globalObj: globalThis,
+    globalObject: globalThis,
   });
-  const webPoSignalOutput: SignalOutput = [];
+  const webPoSignalOutput: WebPoSignalOutput = [];
   const botguardResponse = await botguard.snapshot({ webPoSignalOutput });
   const res = await netFetch(buildURL("GenerateIT", false), {
     method: "POST",
@@ -261,7 +256,7 @@ async function createMinter(visitorData: string): Promise<Minter> {
   const [integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken] =
     await res.json();
   if (!integrityToken) throw new Error("BotGuard attestation was rejected");
-  return await BG.WebPoMinter.create(
+  return await WebPoMinter.create(
     { integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken },
     webPoSignalOutput,
   );
@@ -276,7 +271,7 @@ async function tokenFor(
   if (kind === "none") return undefined;
   let m: Minter;
   try {
-    m = await getMinter(visitorData);
+    m = await getMinter();
   } catch (err) {
     throw new Error(`po-token mint failed: ${message(err)}`);
   }

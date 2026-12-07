@@ -1,5 +1,5 @@
 {
   "imports": {
-    "jsdom": "npm:jsdom@25.0.1"
+    "jsdom": "npm:jsdom@29.1.1"
   }
 }
