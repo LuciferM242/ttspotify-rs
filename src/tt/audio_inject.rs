@@ -2,6 +2,12 @@ use teamtalk::Client;
 use teamtalk::client::ffi;
 
 /// Inject a PCM audio block into the TeamTalk mixer.
+///
+/// Never flush (insert a NULL or empty block). A flushed input stream, once
+/// drained, schedules its stop timer from its own thread under the SDK's
+/// reactor lock; an insert landing then resets that stream under the same
+/// lock and joins the thread, deadlocking the whole client. A new stream id
+/// retires the old stream safely instead.
 pub fn inject_audio_block(
     client: &Client,
     samples: &[i16],
@@ -20,18 +26,4 @@ pub fn inject_audio_block(
     block.uStreamTypes = ffi::StreamType::STREAMTYPE_VOICE as u32;
 
     client.insert_audio_block(&block)
-}
-
-/// Flush/clear the audio stream by inserting a NULL audio block.
-/// Call this on stop/pause to immediately silence the stream.
-pub fn flush_audio(client: &Client) {
-    let mut block: ffi::AudioBlock = unsafe { std::mem::zeroed() };
-    block.nStreamID = 0;
-    block.nSampleRate = 44100;
-    block.nChannels = 2;
-    block.lpRawAudio = std::ptr::null_mut();
-    block.nSamples = 0;
-    block.uSampleIndex = 0;
-    block.uStreamTypes = ffi::StreamType::STREAMTYPE_VOICE as u32;
-    let _ = client.insert_audio_block(&block);
 }
