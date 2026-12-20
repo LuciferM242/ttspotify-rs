@@ -411,15 +411,15 @@ mod tests {
 
     #[test]
     fn the_versions_we_tested_are_the_ones_shipped() {
-        for pinned in ["youtubei.js@18.3.0", "bgutils-js@3.2.0"] {
+        for pinned in ["youtubei.js@18.3.0", "bgutils-js@4.0.3"] {
             assert!(
                 SCRIPT.contains(pinned),
                 "the bundle no longer holds {pinned}; rebuild it with scripts/bundle-sidecar.ts"
             );
         }
         assert!(
-            DENO_LOCK.contains("jsdom@25.0.1"),
-            "the lockfile no longer pins jsdom@25.0.1; regenerate it deliberately, do not let it drift"
+            DENO_LOCK.contains("jsdom@29.1.1"),
+            "the lockfile no longer pins jsdom@29.1.1; regenerate it deliberately, do not let it drift"
         );
         assert!(
             !DENO_LOCK.contains("youtubei.js"),
