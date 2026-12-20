@@ -1409,12 +1409,23 @@ mod tests {
                         .find_map(|l| l.strip_prefix("range: bytes="))
                         .and_then(|r| r.trim().split_once('-'))
                         .and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)));
+                    // fetch_update is deprecated on newer Rust, and try_update is past the MSRV.
+                    fn take_one(n: &std::sync::atomic::AtomicUsize) -> bool {
+                        let mut cur = n.load(Ordering::Relaxed);
+                        while cur > 0 {
+                            match n.compare_exchange_weak(cur, cur - 1, Ordering::Relaxed, Ordering::Relaxed) {
+                                Ok(_) => return true,
+                                Err(now) => cur = now,
+                            }
+                        }
+                        false
+                    }
                     let reply = match range {
                         Some((a, b)) if a < serve_below => {
                             let mut chunk = &body[a as usize..=b as usize];
                             let len = chunk.len();
                             if a == cut_at
-                                && cuts.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
+                                && take_one(&cuts)
                             {
                                 chunk = &chunk[..len / 2];
                             }
