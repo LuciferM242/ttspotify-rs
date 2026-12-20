@@ -16,23 +16,31 @@ fn quoted_exe_path() -> std::io::Result<String> {
 
 /// True if our autostart value exists under HKCU Run.
 pub fn is_enabled() -> bool {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    match hkcu.open_subkey_with_flags(RUN_KEY, KEY_READ) {
-        Ok(key) => key.get_value::<String, _>(VALUE_NAME).is_ok(),
-        Err(_) => false,
-    }
+    is_enabled_as(VALUE_NAME)
 }
 
 /// Create (on) or delete (off) our single autostart value. On writes/overwrites
 /// with the current exe path (self-heals a stale path); off deletes only our
 /// value, leaving the key and any other values untouched.
 pub fn set_enabled(enabled: bool) -> std::io::Result<()> {
+    set_enabled_as(VALUE_NAME, enabled)
+}
+
+fn is_enabled_as(value_name: &str) -> bool {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    match hkcu.open_subkey_with_flags(RUN_KEY, KEY_READ) {
+        Ok(key) => key.get_value::<String, _>(value_name).is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn set_enabled_as(value_name: &str, enabled: bool) -> std::io::Result<()> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (key, _) = hkcu.create_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE)?;
     if enabled {
-        key.set_value(VALUE_NAME, &quoted_exe_path()?)
+        key.set_value(value_name, &quoted_exe_path()?)
     } else {
-        match key.delete_value(VALUE_NAME) {
+        match key.delete_value(value_name) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
@@ -44,23 +52,20 @@ pub fn set_enabled(enabled: bool) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    // Round-trips through the real (per-user) registry. Safe: uses our own value
-    // name, cleans up after itself, requires no admin. Restores prior state.
+    // The real value is never touched: turned on here it would point the
+    // user's autostart at this test binary.
     #[test]
     fn toggle_round_trip() {
-        let prior = is_enabled();
+        let name = format!("{VALUE_NAME}-test-{}", std::process::id());
 
-        set_enabled(true).unwrap();
-        assert!(is_enabled());
+        set_enabled_as(&name, true).unwrap();
+        assert!(is_enabled_as(&name));
 
-        set_enabled(false).unwrap();
-        assert!(!is_enabled());
+        set_enabled_as(&name, false).unwrap();
+        assert!(!is_enabled_as(&name));
 
         // idempotent off
-        set_enabled(false).unwrap();
-        assert!(!is_enabled());
-
-        // restore prior state
-        set_enabled(prior).unwrap();
+        set_enabled_as(&name, false).unwrap();
+        assert!(!is_enabled_as(&name));
     }
 }

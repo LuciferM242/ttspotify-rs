@@ -108,6 +108,21 @@ impl SpotifyMetadata {
         Ok(tracks)
     }
 
+    /// An artist's top tracks for the account's country.
+    pub async fn get_artist_top_tracks(&self, uri: &SpotifyUri) -> Result<Vec<SpotifyTrack>, BotError> {
+        let session = self.session();
+        let artist = librespot_metadata::Artist::get(&session, uri).await
+            .map_err(|e| BotError::Playback(format!("Failed to fetch artist metadata: {e}")))?;
+        let Some(list) = pick_top_tracks(&session.country(), &artist.top_tracks) else {
+            return Err(BotError::NoResults);
+        };
+        let tracks = self.fetch_tracks_meta(&list.tracks.0).await;
+        if tracks.is_empty() {
+            return Err(BotError::NoResults);
+        }
+        Ok(tracks)
+    }
+
     /// Fetch metadata for every URI in one batched request per few hundred
     /// tracks (see `spotify::batch`), skipping unavailable ones with a
     /// warning. A whole-batch failure falls back to per-track lookups rather
@@ -278,7 +293,7 @@ impl SpotifyMetadata {
         Ok(tracks)
     }
 
-    /// Resolve any query (search text, URL, URI) to tracks. Track/album/search
+    /// Resolve any query (search text, URL, URI) to tracks. Track/album/artist/search
     /// resolve completely; playlists and the liked collection resolve their
     /// first `BULK_FIRST_BATCH` tracks and return the rest as `remaining` URIs
     /// for a background loader.
@@ -323,6 +338,13 @@ impl SpotifyMetadata {
                         Err(_) => Err(BotError::Playback(format!("Invalid playlist ID: {id}"))),
                     }
                 }
+                SpotifyRef::Artist(id) => {
+                    let uri = artist_uri(&id)?;
+                    self.get_artist_top_tracks(&uri).await.map(|tracks| ResolvedTracks {
+                        context,
+                        ..complete(tracks)
+                    })
+                }
                 SpotifyRef::Liked => self.liked().await,
             };
         }
@@ -347,8 +369,24 @@ fn radio_context(spotify_ref: &SpotifyRef) -> Option<String> {
     match spotify_ref {
         SpotifyRef::Album(id) => Some(format!("spotify:album:{id}")),
         SpotifyRef::Playlist(id) => Some(format!("spotify:playlist:{id}")),
+        SpotifyRef::Artist(id) => Some(format!("spotify:artist:{id}")),
         SpotifyRef::Track(_) | SpotifyRef::Liked => None,
     }
+}
+
+fn artist_uri(id: &str) -> Result<SpotifyUri, BotError> {
+    SpotifyUri::from_uri(&format!("spotify:artist:{id}"))
+        .map_err(|_| BotError::Playback(format!("Invalid artist ID: {id}")))
+}
+
+/// The top-track list for `country`, else the global one (no country), else
+/// whichever comes first.
+fn pick_top_tracks<'a>(
+    country: &str,
+    lists: &'a librespot_metadata::artist::CountryTopTracks,
+) -> Option<&'a librespot_metadata::artist::TopTracks> {
+    let list_for = |wanted: &str| lists.0.iter().find(|list| list.country == wanted);
+    list_for(country).or_else(|| list_for("")).or_else(|| lists.0.first())
 }
 
 /// The playlists one rootlist page carries.
@@ -647,6 +685,74 @@ mod tests {
         );
         assert_eq!(super::radio_context(&SpotifyRef::Track("t".into())), None);
         assert_eq!(super::radio_context(&SpotifyRef::Liked), None);
+    }
+
+    #[test]
+    fn an_artist_is_a_radio_context() {
+        use crate::spotify::types::SpotifyRef;
+        assert_eq!(
+            super::radio_context(&SpotifyRef::Artist("a".into())).as_deref(),
+            Some("spotify:artist:a")
+        );
+    }
+
+    fn top_list(country: &str, ids: &[&str]) -> librespot_metadata::artist::TopTracks {
+        librespot_metadata::artist::TopTracks {
+            country: country.to_string(),
+            tracks: librespot_metadata::track::Tracks(
+                ids.iter()
+                    .map(|id| {
+                        librespot_core::spotify_uri::SpotifyUri::from_uri(&format!("spotify:track:{id}"))
+                            .expect("track uri")
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    fn picked(country: &str, lists: Vec<librespot_metadata::artist::TopTracks>) -> Option<Vec<String>> {
+        let lists = librespot_metadata::artist::CountryTopTracks(lists);
+        super::pick_top_tracks(country, &lists)
+            .map(|list| list.tracks.0.iter().map(|uri| uri.to_id()).collect())
+    }
+
+    #[test]
+    fn top_tracks_come_from_the_accounts_country() {
+        let lists = vec![
+            top_list("US", &["4WedBZTeFawYCBCgfj36iK"]),
+            top_list("NL", &["54L0ET2WHVHKpEce8NYKLX"]),
+        ];
+        assert_eq!(picked("NL", lists), Some(vec!["54L0ET2WHVHKpEce8NYKLX".to_string()]));
+    }
+
+    #[test]
+    fn the_global_list_comes_before_another_countrys() {
+        let lists = vec![
+            top_list("US", &["4WedBZTeFawYCBCgfj36iK"]),
+            top_list("", &["54L0ET2WHVHKpEce8NYKLX"]),
+        ];
+        assert_eq!(picked("NL", lists), Some(vec!["54L0ET2WHVHKpEce8NYKLX".to_string()]));
+    }
+
+    #[test]
+    fn another_countrys_list_stands_in_when_ours_is_missing() {
+        let lists = vec![
+            top_list("US", &["4WedBZTeFawYCBCgfj36iK"]),
+            top_list("DE", &["54L0ET2WHVHKpEce8NYKLX"]),
+        ];
+        assert_eq!(picked("NL", lists), Some(vec!["4WedBZTeFawYCBCgfj36iK".to_string()]));
+    }
+
+    #[test]
+    fn an_artist_id_that_is_not_an_id_is_refused() {
+        assert!(super::artist_uri("0OdUWJ0sBjDrqHygGUXeCF").is_ok());
+        let err = super::artist_uri("x").expect_err("not an id");
+        assert!(err.to_string().contains("Invalid artist ID: x"), "{err}");
+    }
+
+    #[test]
+    fn no_lists_means_no_top_tracks() {
+        assert_eq!(picked("NL", Vec::new()), None);
     }
 
     #[test]

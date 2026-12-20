@@ -464,9 +464,10 @@ async fn main() -> Result<(), BotError> {
         // No arguments at all: set the machine up if nothing is set up yet,
         // otherwise show what the commands are. Starting a bot nobody named
         // is what this used to do, and it hid every other command.
-        None => match first_run_or_help()? {
-            Some(path) => path,
-            None => return Ok(()),
+        None => match first_run_or_help() {
+            Ok(Some(path)) => path,
+            Ok(None) => return Ok(()),
+            Err(e) => finish(Err(e)),
         },
     };
 

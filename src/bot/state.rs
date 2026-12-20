@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use moka::sync::Cache;
 use parking_lot::Mutex;
+use rand::seq::SliceRandom;
 
 use crate::bot::queue::{PrevAction, Queue};
 use crate::services::Service;
@@ -105,6 +106,10 @@ pub struct PlayerState {
     /// True while an automatic advance is in flight. See
     /// `try_arm_auto_advance`.
     auto_advance_pending: bool,
+
+    /// Bumped when a pending advance is cancelled; a drained advance captures
+    /// it at spawn and drops itself when it changed.
+    advance_epoch: u64,
 }
 
 pub type SharedState = Arc<Mutex<PlayerState>>;
@@ -208,6 +213,7 @@ impl PlayerState {
             enabled_services: crate::config::EnabledServices::default(),
             bulk_load_generation: 0,
             auto_advance_pending: false,
+            advance_epoch: 0,
         }
     }
 
@@ -295,7 +301,14 @@ impl PlayerState {
         allow_recommend: bool,
         context: Option<String>,
     ) {
-        let before = self.queue.source_len();
+        // With shuffle on, a playlist added now must land shuffled too, its
+        // opening track included when it starts an idle queue. Only the new
+        // arrivals: re-shuffling the whole tier would tear up the album
+        // already queued and interleave the two.
+        let mut tracks = tracks;
+        if self.shuffle {
+            tracks.shuffle(&mut rand::thread_rng());
+        }
         self.queue.push_source(tracks.into_iter().map(|track| QueueEntry {
             track,
             requester: requester.clone(),
@@ -303,13 +316,6 @@ impl PlayerState {
             context: context.clone(),
             start_ms: None,
         }));
-        // With shuffle on, a playlist added now must land shuffled too —
-        // otherwise it plays in order and shuffle looks broken. Only the new
-        // arrivals: re-shuffling the whole tier tore up the album already
-        // queued and interleaved the two.
-        if self.shuffle {
-            self.queue.shuffle_source_tail(before);
-        }
     }
 
     /// Whether either repeat mode is on. Repeat means "keep playing what is
@@ -346,6 +352,22 @@ impl PlayerState {
     /// Release the claim once the advance has been consumed (or abandoned).
     pub fn release_auto_advance(&mut self) {
         self.auto_advance_pending = false;
+    }
+
+    /// Cancel the advance armed when the current track ended, because the
+    /// track is being played again. Returns whether one was pending: if so,
+    /// its decoder has finished and only a reload can play it.
+    pub fn cancel_pending_advance(&mut self) -> bool {
+        if !self.auto_advance_pending {
+            return false;
+        }
+        self.auto_advance_pending = false;
+        self.advance_epoch += 1;
+        true
+    }
+
+    pub fn advance_epoch(&self) -> u64 {
+        self.advance_epoch
     }
 
     /// Advance because the current track ended.
@@ -418,6 +440,21 @@ impl PlayerState {
         tracks
             .into_iter()
             .filter(|t| !queued.contains(t.id()))
+            .collect()
+    }
+
+    /// Drop incoming tracks that are playing or still to come. Unlike
+    /// `filter_unqueued`, a track that already played may come back.
+    pub fn filter_not_waiting(&self, tracks: Vec<Track>) -> Vec<Track> {
+        let waiting: std::collections::HashSet<(crate::services::Service, &str)> = self
+            .current()
+            .into_iter()
+            .chain(self.upcoming())
+            .map(|e| (e.track.service(), e.track.id()))
+            .collect();
+        tracks
+            .into_iter()
+            .filter(|t| !waiting.contains(&(t.service(), t.id())))
             .collect()
     }
 
@@ -707,6 +744,17 @@ mod tests {
     }
 
     #[test]
+    fn a_played_track_may_be_queued_again_but_one_still_waiting_may_not() {
+        let mut state = PlayerState::new();
+        fill(&mut state, 3);
+        state.advance();
+        // "0" has played, "1" is playing, "2" is still to come.
+        let fresh = state.filter_not_waiting(vec![track("0"), track("1"), track("2"), track("new")]);
+        let ids: Vec<&str> = fresh.iter().map(|t| t.id()).collect();
+        assert_eq!(ids, ["0", "new"]);
+    }
+
+    #[test]
     fn filter_unqueued_similar_drops_a_rerelease_of_a_queued_song() {
         let mut state = PlayerState::new();
         state.enqueue_source(vec![named("a", "Artist - Song")], "u".into(), true);
@@ -907,6 +955,17 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_started_with_shuffle_on_opens_on_a_random_track() {
+        let opened_elsewhere = (0..20).any(|_| {
+            let mut state = PlayerState::new();
+            state.shuffle = true;
+            fill(&mut state, 8);
+            state.current().unwrap().track.id() != "0"
+        });
+        assert!(opened_elsewhere, "20 shuffled starts all opened on the first track");
+    }
+
+    #[test]
     fn shuffle_keeps_every_queued_track() {
         let mut state = PlayerState::new();
         state.shuffle = true;
@@ -966,6 +1025,17 @@ mod tests {
         let mut state = PlayerState::new();
         assert!(state.try_arm_auto_advance(), "first end-of-track should advance");
         assert!(!state.try_arm_auto_advance(), "a second signal for the same track is a duplicate");
+    }
+
+    #[test]
+    fn cancelling_a_pending_advance_frees_the_gate_and_changes_the_epoch() {
+        let mut state = PlayerState::new();
+        assert!(!state.cancel_pending_advance(), "nothing armed, nothing to cancel");
+        let epoch = state.advance_epoch();
+        assert!(state.try_arm_auto_advance());
+        assert!(state.cancel_pending_advance());
+        assert_ne!(state.advance_epoch(), epoch, "the drained advance must see it was cancelled");
+        assert!(state.try_arm_auto_advance(), "the replayed track can end again");
     }
 
     #[test]

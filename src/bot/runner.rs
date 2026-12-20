@@ -140,10 +140,14 @@ impl DrainWait {
 /// guard cancels this if the user skipped or stopped in the meantime.
 fn spawn_drained_advance(
     cmd_tx: tokio::sync::mpsc::UnboundedSender<BotCommand>,
+    state: SharedState,
     pipeline_drained: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
     after_track: Option<String>,
 ) {
+    // A replay or seek during the wait reloads the same track, so the uri
+    // check in Next cannot tell; the epoch can.
+    let epoch = state.lock().advance_epoch();
     tokio::spawn(async move {
         // Hard cap so a wedged pipeline can't stall the queue forever:
         // the buffer is seconds deep, 30s is far beyond any real drain.
@@ -166,6 +170,10 @@ fn spawn_drained_advance(
                 }
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if state.lock().advance_epoch() != epoch {
+            tracing::debug!("Dropping drained advance: the track was played again");
+            return;
         }
         let _ = cmd_tx.send(BotCommand::Next { user_id: 0, after_track, failed: false });
     });
@@ -392,6 +400,8 @@ pub async fn run_bot(
     // carries the tag over itself; without it every line it logs would land in
     // the tray's log instead of this bot's.
     let pipeline_bot = crate::bot::identity::current_bot();
+    let sdk_watch = Arc::new(crate::tt::sdk_watch::SdkWatch::new());
+    let pipeline_watch = sdk_watch.clone();
     std::thread::spawn(move || {
         crate::bot::identity::set_current_bot(pipeline_bot);
         let mut pipeline = crate::audio::pipeline::AudioPipeline::new(
@@ -406,6 +416,7 @@ pub async fn run_bot(
             pipeline_recovery_drain,
             pipeline_shutdown,
             pipeline_pos,
+            pipeline_watch,
             &pipeline_config,
         );
         pipeline.run();
@@ -550,6 +561,7 @@ pub async fn run_bot(
     let identity = Arc::new(parking_lot::Mutex::new(BotIdentity {
         nickname: config.bot_name.clone(),
         gender: crate::config::parse_gender(&config.bot_gender),
+        status_text: "Idle".to_string(),
     }));
     let cmd_ctx = CmdContext {
         player,
@@ -603,6 +615,9 @@ pub async fn run_bot(
         start_time: std::time::Instant::now(),
         auth: crate::bot::auth::AdminAuth::from_config(&config),
         i18n: i18n.clone(),
+        favorites: Arc::new(parking_lot::Mutex::new(crate::bot::favorites::Favorites::load(
+            crate::bot::favorites::Favorites::path_for(&config_path),
+        ))),
     };
 
     tracing::info!("Bot is ready! Listening for commands...");
@@ -619,9 +634,8 @@ pub async fn run_bot(
     }
 
     {
-        let mut status = ::teamtalk::types::UserStatus::default();
-        status.gender = identity.lock().gender;
-        let _ = client.set_status(status, "Idle");
+        let id = identity.lock();
+        let _ = client.set_status(id.status(), &id.status_text);
     }
     send_event(RunnerEvent::Idle);
 
@@ -645,7 +659,7 @@ pub async fn run_bot(
     // systemd Restart=) can recover with a fresh client instead of the bot
     // becoming a silent zombie polling a dead connection forever.
     const RECONNECT_DEADLINE: Duration = Duration::from_secs(360);
-    let reconnect_exhausted = tokio::task::spawn_blocking(move || -> bool {
+    let event_loop = tokio::task::spawn_blocking(move || -> bool {
         // `Some(instant)` while disconnected, cleared on successful re-login.
         let mut disconnected_since: Option<Instant> = None;
         loop {
@@ -699,14 +713,12 @@ pub async fn run_bot(
                         // Session restored: reset the disconnect watchdog.
                         disconnected_since = None;
                         // The SDK logs back in with the startup nickname and no status.
-                        let (nickname, gender) = {
+                        let (nickname, status, status_text) = {
                             let id = event_identity.lock();
-                            (id.nickname.clone(), id.gender)
+                            (id.nickname.clone(), id.status(), id.status_text.clone())
                         };
                         let _ = event_client.change_nickname(&nickname);
-                        let mut status = ::teamtalk::types::UserStatus::default();
-                        status.gender = gender;
-                        let _ = event_client.set_status(status, "");
+                        let _ = event_client.set_status(status, &status_text);
                         // Rejoin our last channel whenever the reconnect didn't
                         // land us back in it (root, a different channel, or 0).
                         // Admin moves during a live session are still respected
@@ -796,7 +808,26 @@ pub async fn run_bot(
                 }
             }
         }
-    }).await.map_err(|e| BotError::TeamTalk(format!("Event loop failed: {e}")))?;
+    });
+    let reconnect_exhausted = tokio::select! {
+        done = event_loop => done.map_err(|e| BotError::TeamTalk(format!("Event loop failed: {e}")))?,
+        () = sdk_watch.stall() => {
+            tracing::error!(
+                "TeamTalk SDK audio insert stuck for {}s; abandoning the frozen client",
+                crate::tt::sdk_watch::STALL_LIMIT.as_secs()
+            );
+            local_shutdown.store(true, Ordering::Relaxed);
+            // Lets the event loop thread leave if it is still polling.
+            *exit_reason.lock() = Some(BotExit::Restart);
+            processor_handle.abort();
+            event_loop_handle.abort();
+            // No disconnect: every call on the frozen client blocks for good.
+            // The stuck pipeline thread keeps the client alive, so it is never
+            // closed either. Let the log writer catch up before a CLI exit.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            return Err(BotError::TeamTalk("the client stopped responding".into()));
+        }
+    };
 
     // Tear down the pipeline thread on every exit path (the shared `shutdown`
     // may be untouched — e.g. reconnect-exhausted, where the supervisor still
@@ -1100,10 +1131,20 @@ fn search_error_key(error: &BotError) -> Key {
     }
 }
 
-/// The nickname and gender the bot shows, as last set by `cn` and `gender`.
+/// The nickname, gender and status message the bot shows, reapplied after a
+/// reconnect because the SDK logs back in without them.
 struct BotIdentity {
     nickname: String,
     gender: ::teamtalk::types::UserGender,
+    status_text: String,
+}
+
+impl BotIdentity {
+    fn status(&self) -> ::teamtalk::types::UserStatus {
+        let mut status = ::teamtalk::types::UserStatus::default();
+        status.gender = self.gender;
+        status
+    }
 }
 
 /// All shared context needed by the command processor, bundled to avoid parameter explosion.
@@ -1464,9 +1505,9 @@ async fn command_processor(
     };
 
     let set_status = |text: &str| {
-        let mut status = ::teamtalk::types::UserStatus::default();
-        status.gender = identity.lock().gender;
-        let _ = client.set_status(status, text);
+        let mut id = identity.lock();
+        id.status_text = text.to_string();
+        let _ = client.set_status(id.status(), text);
     };
 
     let now_playing_status = |track_name: &str, st: &SharedState| -> String {
@@ -1492,7 +1533,6 @@ async fn command_processor(
         pause_flag.store(false, Ordering::Relaxed);
         player.stop();
         youtube_player.stop();
-        crate::tt::audio_inject::flush_audio(client);
         let _ = client.enable_voice_transmission(false);
         audio_reset.store(true, Ordering::Relaxed);
         let mut s = state.lock();
@@ -1514,7 +1554,6 @@ async fn command_processor(
                     pause_flag.store(false, Ordering::Relaxed);
                     player.stop();
                     youtube_player.stop();
-                    crate::tt::audio_inject::flush_audio(client);
                     let _ = client.enable_voice_transmission(false);
                     audio_reset.store(true, Ordering::Relaxed);
                     player.load_track(&uri);
@@ -1539,7 +1578,6 @@ async fn command_processor(
                 pause_flag.store(false, Ordering::Relaxed);
                 player.stop();
                 youtube_player.stop();
-                crate::tt::audio_inject::flush_audio(client);
                 let _ = client.enable_voice_transmission(false);
                 audio_reset.store(true, Ordering::Relaxed);
                 youtube_player.load(uri_str);
@@ -1659,6 +1697,32 @@ async fn command_processor(
         }};
     }
 
+    // A seek or replay after the current track's end was signalled: its
+    // decoder is done, so a seek goes nowhere and the drained advance would
+    // move on. Reload it at the position instead. Expands to whether it did.
+    macro_rules! replay_ended_track {
+        ($pos:expr, $user_id:expr) => {{
+            let ended = {
+                let mut s = state.lock();
+                if s.cancel_pending_advance() {
+                    s.current().map(|e| (e.track.service(), e.track.uri().to_string(), e.track.display_name()))
+                } else {
+                    None
+                }
+            };
+            match ended {
+                Some((service, uri_str, name)) => {
+                    if start_or_skip!(service, &uri_str, $user_id, &name) {
+                        crate::player::player_for(service, &player, &youtube_player).seek($pos);
+                        state.lock().position_ms = $pos;
+                    }
+                    true
+                }
+                None => false,
+            }
+        }};
+    }
+
     while let Some(cmd) = cmd_rx.recv().await {
         match cmd {
             BotCommand::SearchAndPlay { request, user_id, user_name } => {
@@ -1671,7 +1735,27 @@ async fn command_processor(
                     _ => None,
                 };
                 type ResolveOk = (Vec<crate::track::Track>, Option<BulkRest>, bool, Option<String>);
-                let result: Result<ResolveOk, BotError> = match service {
+                let result: Result<ResolveOk, BotError> = if let PlayRequest::Tracks { tracks: picked, whole_list } = &request {
+                    let mut tracks = picked.clone();
+                    // A bot that has only played YouTube has not opened its
+                    // Spotify session yet, and a Spotify track cannot start
+                    // without one.
+                    let is_spotify = |t: &crate::track::Track| t.service() == crate::services::Service::Spotify;
+                    if tracks.iter().any(is_spotify) {
+                        if let Err(e) = ensure_spotify!() {
+                            // Said even when YouTube favorites remain to
+                            // play, or the Spotify ones vanish unexplained.
+                            reply_t(user_id, Key::SpotifyUnavailable, &[
+                                ("error", crate::bot::commands::user_error(&e)),
+                            ]);
+                            tracks.retain(|t| !is_spotify(t));
+                            if tracks.is_empty() {
+                                continue;
+                            }
+                        }
+                    }
+                    Ok((tracks, None, *whole_list, None))
+                } else { match service {
                     crate::services::Service::Spotify => {
                         if let Err(e) = ensure_spotify!() {
                             reply_t(user_id, Key::SpotifyUnavailable, &[
@@ -1685,6 +1769,7 @@ async fn command_processor(
                                     metadata.resolve(query, search_limit).await
                                 }
                                 PlayRequest::Liked => metadata.liked().await,
+                                PlayRequest::Tracks { .. } => unreachable!("handled above"),
                             }
                         })
                             .map(|r| {
@@ -1698,6 +1783,7 @@ async fn command_processor(
                             PlayRequest::Query(query) => youtube_metadata.resolve_paged(query, search_limit).await,
                             PlayRequest::Liked => youtube_metadata.liked().await,
                             PlayRequest::SpotifyPlaylist(_) => unreachable!("resolved on Spotify"),
+                            PlayRequest::Tracks { .. } => unreachable!("handled above"),
                         };
                         resolved
                             .map(|resolved| match resolved {
@@ -1717,7 +1803,7 @@ async fn command_processor(
                                 }
                             })
                     }
-                };
+                } };
                 match result {
                     Ok((tracks, bulk_rest, is_bulk, context)) => {
                         if tracks.is_empty() {
@@ -1729,8 +1815,10 @@ async fn command_processor(
                         // with a single track) get collection semantics:
                         // dedup against the queue. Radio continues Spotify
                         // sources from their album or playlist.
-                        let is_multi = tracks.len() > 1 || is_bulk;
-                        let source_radio = service == crate::services::Service::Spotify;
+                        let is_multi = !request.is_explicit_picks() && (tracks.len() > 1 || is_bulk);
+                        // Favorites are single tracks, each its own radio seed.
+                        let favorites = matches!(request, PlayRequest::Tracks { .. });
+                        let source_radio = service == crate::services::Service::Spotify || favorites;
                         let tracks_to_add = tracks;
 
                         // Hold lock across idle check + enqueue to prevent race.
@@ -1745,7 +1833,10 @@ async fn command_processor(
                             }
                             // Repeating a bulk source (liked, same playlist)
                             // must not duplicate what's already queued.
-                            let fresh = if is_multi {
+                            let fresh = if is_multi && favorites {
+                                // A list played earlier may be played again.
+                                s.filter_not_waiting(tracks_to_add)
+                            } else if is_multi {
                                 s.filter_unqueued(tracks_to_add)
                             } else {
                                 tracks_to_add
@@ -1885,7 +1976,6 @@ async fn command_processor(
             BotCommand::Pause { user_id: _ } => {
                 pause_flag.store(true, Ordering::Relaxed);
                 crate::player::player_for(current_service(&state), &player, &youtube_player).pause();
-                crate::tt::audio_inject::flush_audio(&client);
                 let mut s = state.lock();
                 s.status = PlaybackStatus::Paused;
                 send_event(RunnerEvent::Idle);
@@ -2121,7 +2211,9 @@ async fn command_processor(
                             // the seek; in the end-of-track drain window the
                             // seek goes nowhere and the flush would cut the
                             // last seconds of the song.
-                            if crate::player::player_for(service, &player, &youtube_player).seek(0) {
+                            if !replay_ended_track!(0, user_id)
+                                && crate::player::player_for(service, &player, &youtube_player).seek(0)
+                            {
                                 audio_reset.store(true, Ordering::Relaxed);
                             }
                             reply_t(user_id, Key::NowPlaying, &[("track", name.clone())]);
@@ -2140,7 +2232,7 @@ async fn command_processor(
                 }
             }
 
-            BotCommand::Seek { offset_ms, user_id: _ } => {
+            BotCommand::Seek { offset_ms, user_id } => {
                 let (new_pos, service) = {
                     let mut s = state.lock();
                     let pos = apply_seek_offset(s.position_ms, offset_ms);
@@ -2155,19 +2247,23 @@ async fn command_processor(
                 // dead control in its slot until the next load) repositions
                 // nothing — flushing there discarded the last seconds of the
                 // song and fired the advance early.
-                if crate::player::player_for(service, &player, &youtube_player).seek(new_pos) {
+                if !replay_ended_track!(new_pos, user_id)
+                    && crate::player::player_for(service, &player, &youtube_player).seek(new_pos)
+                {
                     audio_reset.store(true, Ordering::Relaxed);
                 }
             }
 
-            BotCommand::SeekTo { position_ms, user_id: _ } => {
+            BotCommand::SeekTo { position_ms, user_id } => {
                 let service = {
                     let mut s = state.lock();
                     let svc = s.current().map(|e| e.track.service()).unwrap_or(s.active_service);
                     s.position_ms = position_ms;
                     svc
                 };
-                if crate::player::player_for(service, &player, &youtube_player).seek(position_ms) {
+                if !replay_ended_track!(position_ms, user_id)
+                    && crate::player::player_for(service, &player, &youtube_player).seek(position_ms)
+                {
                     audio_reset.store(true, Ordering::Relaxed);
                 }
             }
@@ -2405,15 +2501,16 @@ async fn command_processor(
             }
 
             BotCommand::SetGender { gender, user_id: _ } => {
-                let new_gender = crate::config::parse_gender(&gender);
-                identity.lock().gender = new_gender;
                 let current_name = state.lock().current().map(|e| e.track.display_name());
                 let status_text = current_name
                     .map(|name| now_playing_status(&name, &state))
                     .unwrap_or_else(|| "Idle".to_string());
-                let mut status = ::teamtalk::types::UserStatus::default();
-                status.gender = new_gender;
-                let _ = client.set_status(status, &status_text);
+                {
+                    let mut id = identity.lock();
+                    id.gender = crate::config::parse_gender(&gender);
+                    id.status_text = status_text;
+                    let _ = client.set_status(id.status(), &id.status_text);
+                }
                 config_store.update(|cfg| {
                     cfg.bot_gender = gender;
                 });
@@ -2459,7 +2556,7 @@ async fn command_processor(
                 } else {
                     // Natural end: same early-signal problem as Spotify — the
                     // decoder finished, the buffered tail hasn't played yet.
-                    spawn_drained_advance(radio_cmd_tx.clone(), pipeline_drained.clone(), pause_flag.clone(), ended_uri);
+                    spawn_drained_advance(radio_cmd_tx.clone(), state.clone(), pipeline_drained.clone(), pause_flag.clone(), ended_uri);
                 }
             }
 
@@ -2660,6 +2757,7 @@ async fn player_event_loop(
                     // racing in during (or after) the wait.
                     spawn_drained_advance(
                         cmd_tx.clone(),
+                        state.clone(),
                         pipeline_drained.clone(),
                         pause_flag.clone(),
                         Some(track_id.to_uri()),

@@ -5,3 +5,7 @@
 
 # The sidecar is read by Deno on every platform; keep it LF like the shell scripts.
 *.ts text eol=lf
+# Generated and compiled in; LF everywhere so every platform ships the same bytes.
+src/youtube/sidecar.bundle.js text eol=lf
+src/youtube/sidecar_bundle_deno.json text eol=lf
+src/youtube/sidecar_bundle_deno.lock text eol=lf

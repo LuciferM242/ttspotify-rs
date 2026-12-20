@@ -4,7 +4,7 @@
 // Exit 0 found, 1 failed, 2 usage.
 import { Innertube, Platform, UniversalCache } from "youtubei.js";
 // Types only; bgutils-js is loaded at runtime only when a token is needed.
-import type { BG as BGTypes } from "bgutils-js";
+import type { WebPoSignalOutput } from "bgutils-js/shared-types";
 
 // Required: without an evaluator every ciphered client fails.
 // deno-lint-ignore require-await
@@ -42,6 +42,10 @@ const SIGNED_IN_ORDER = ["MWEB", "WEB_CREATOR", "YTMUSIC"];
 /** Overrides the client order; "-" skips them. For tests; unset in production. */
 const CLIENTS_ENV = "TTSPOTIFY_SIDECAR_CLIENTS";
 const SIGNED_IN_CLIENTS_ENV = "TTSPOTIFY_SIDECAR_SIGNED_IN_CLIENTS";
+/** The client that answered last time, tried first: "VISIONOS" or "WEB_CREATOR:signed". */
+const HINT_ENV = "TTSPOTIFY_SIDECAR_HINT";
+/** Set by the bot when the host has IPv4. */
+const IPV4_ENV = "TTSPOTIFY_SIDECAR_IPV4";
 
 // Login cookies; the rest of a browser export is not needed.
 const WANTED_COOKIES = new Set([
@@ -81,6 +85,25 @@ const STREAM_HEADERS = {
 };
 
 const REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
+
+/**
+ * Every request goes out over IPv4 when the bot says the host has it.
+ * YouTube places some hosts' IPv6 ranges in a region it does not serve, and
+ * the bot downloads the stream over IPv4 too, which only works from the
+ * address the URL was issued to.
+ */
+function makeFetch(): typeof fetch {
+  if (Deno.env.get(IPV4_ENV) !== "1") return fetch;
+  try {
+    const client = Deno.createHttpClient({ localAddress: "0.0.0.0" });
+    return (input, init) => fetch(input, { ...init, client });
+  } catch (err) {
+    log(`IPv4 client unavailable: ${message(err)}`);
+    return fetch;
+  }
+}
+
+const netFetch = makeFetch();
 
 function log(msg: string): void {
   console.error(`[sidecar] ${msg}`);
@@ -174,18 +197,19 @@ async function accountAnswers(yt: Innertube): Promise<boolean> {
 class RefusedError extends Error {}
 
 type Minter = { mintAsWebsafeString(identifier: string): Promise<string> };
-type SignalOutput = NonNullable<Parameters<typeof BGTypes.WebPoMinter.create>[1]>;
 
 let minter: Promise<Minter> | null = null;
 
 /** One BotGuard attestation, made only when a client needs a token. */
-function getMinter(visitorData: string): Promise<Minter> {
-  minter ??= createMinter(visitorData);
+function getMinter(): Promise<Minter> {
+  minter ??= createMinter();
   return minter;
 }
 
-async function createMinter(visitorData: string): Promise<Minter> {
-  const { BG, USER_AGENT, buildURL, getHeaders } = await import("bgutils-js");
+async function createMinter(): Promise<Minter> {
+  const { BotGuardClient, getChallenge } = await import("bgutils-js/botguard");
+  const { WebPoMinter } = await import("bgutils-js/webpo");
+  const { USER_AGENT, buildURL, getHeaders } = await import("bgutils-js/utils");
   const { JSDOM } = await import("jsdom");
 
   // BotGuard rejects a hand-rolled DOM stub; jsdom is required.
@@ -205,15 +229,10 @@ async function createMinter(visitorData: string): Promise<Minter> {
     Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator });
   }
 
-  const bgConfig = {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
-    globalObj: globalThis,
+  const challenge = await getChallenge({
     requestKey: REQUEST_KEY,
-    identifier: visitorData,
-  };
-
-  // deno-lint-ignore no-explicit-any
-  const challenge = await BG.Challenge.create(bgConfig as any);
+    fetchFunction: (input: RequestInfo | URL, init?: RequestInit) => netFetch(input, init),
+  });
   if (!challenge) throw new Error("BotGuard returned no challenge");
 
   const interpreter = challenge.interpreterJavascript
@@ -221,15 +240,14 @@ async function createMinter(visitorData: string): Promise<Minter> {
   if (!interpreter) throw new Error("BotGuard returned no interpreter");
   new Function(interpreter)();
 
-  // Not BG.PoToken.generate: it discards the minter after one token.
-  const botguard = await BG.BotGuardClient.create({
+  const botguard = await BotGuardClient.create({
     program: challenge.program,
     globalName: challenge.globalName,
-    globalObj: globalThis,
+    globalObject: globalThis,
   });
-  const webPoSignalOutput: SignalOutput = [];
+  const webPoSignalOutput: WebPoSignalOutput = [];
   const botguardResponse = await botguard.snapshot({ webPoSignalOutput });
-  const res = await fetch(buildURL("GenerateIT", false), {
+  const res = await netFetch(buildURL("GenerateIT", false), {
     method: "POST",
     headers: getHeaders(),
     body: JSON.stringify([REQUEST_KEY, botguardResponse]),
@@ -238,7 +256,7 @@ async function createMinter(visitorData: string): Promise<Minter> {
   const [integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken] =
     await res.json();
   if (!integrityToken) throw new Error("BotGuard attestation was rejected");
-  return await BG.WebPoMinter.create(
+  return await WebPoMinter.create(
     { integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken },
     webPoSignalOutput,
   );
@@ -253,7 +271,7 @@ async function tokenFor(
   if (kind === "none") return undefined;
   let m: Minter;
   try {
-    m = await getMinter(visitorData);
+    m = await getMinter();
   } catch (err) {
     throw new Error(`po-token mint failed: ${message(err)}`);
   }
@@ -270,7 +288,7 @@ async function probeRange(url: string, start: number, end: number): Promise<void
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt));
     }
     try {
-      const res = await fetch(url, {
+      const res = await netFetch(url, {
         headers: { ...STREAM_HEADERS, range: `bytes=${start}-${end}` },
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       });
@@ -351,6 +369,41 @@ function clientOrder(
   });
 }
 
+export type Hint = { client: string; signedIn: boolean };
+
+/** Reads the hint the bot passes; anything malformed is no hint. */
+export function parseHint(raw: string | undefined): Hint | null {
+  const text = raw?.trim();
+  if (!text) return null;
+  const [client, flag, ...rest] = text.split(":");
+  if (!client || rest.length || (flag !== undefined && flag !== "signed")) return null;
+  return { client, signedIn: flag === "signed" };
+}
+
+/**
+ * Puts the hinted client first. An anonymous one moves to the front of its
+ * list; a signed-in one comes out of its list to be tried before every
+ * anonymous client, since a host that needed it last time is refused by them.
+ */
+export function applyHint<T extends [string, unknown]>(
+  hint: Hint | null,
+  order: T[],
+  signedInOrder: T[],
+): { order: T[]; signedFirst: T | null; signedInOrder: T[] } {
+  const pick = (list: T[]) => list.findIndex(([name]) => name === hint?.client);
+  if (hint && !hint.signedIn) {
+    const i = pick(order);
+    if (i > 0) return { order: [order[i], ...order.filter((_, j) => j !== i)], signedFirst: null, signedInOrder };
+  }
+  if (hint?.signedIn) {
+    const i = pick(signedInOrder);
+    if (i >= 0) {
+      return { order, signedFirst: signedInOrder[i], signedInOrder: signedInOrder.filter((_, j) => j !== i) };
+    }
+  }
+  return { order, signedFirst: null, signedInOrder };
+}
+
 async function main(): Promise<number> {
   const [videoId, cookiesPath] = Deno.args;
   if (!videoId) {
@@ -367,10 +420,13 @@ async function main(): Promise<number> {
     log(message(err));
     return 2;
   }
+  const hinted = applyHint(parseHint(Deno.env.get(HINT_ENV)), order, signedInOrder);
+  order = hinted.order;
+  signedInOrder = hinted.signedInOrder;
 
   let yt: Innertube;
   try {
-    yt = await Innertube.create({ cache: new UniversalCache(false) });
+    yt = await Innertube.create({ fetch: netFetch, cache: new UniversalCache(false) });
   } catch (err) {
     log(`session setup failed: ${message(err)}`);
     return 1;
@@ -378,6 +434,26 @@ async function main(): Promise<number> {
   const visitorData: string = yt.session.context.client.visitorData ?? "";
 
   let last = "";
+  // Read only once a signed-in client is about to be tried.
+  let cookie: string | undefined;
+  const loadCookie = async () => cookie ??= cookiesPath ? await loadCookies(cookiesPath) : "";
+  let signedIn: Innertube | undefined;
+  const signedInSession = async () =>
+    signedIn ??= await Innertube.create({ fetch: netFetch, cache: new UniversalCache(false), cookie: await loadCookie() });
+
+  if (hinted.signedFirst && await loadCookie()) {
+    const [client, kind] = hinted.signedFirst;
+    try {
+      const stream = await findStream(await signedInSession(), videoId, client, kind, visitorData);
+      log(`client=${client} signed in (hint), contentLength=${stream.contentLength}`);
+      await writeAnswer({ ...stream, signedIn: true });
+      return 0;
+    } catch (err) {
+      last = `${client} signed in (hint): ${message(err)}`;
+      log(last);
+    }
+  }
+
   for (const [client, kind] of order) {
     try {
       const stream = await findStream(yt, videoId, client, kind, visitorData);
@@ -390,13 +466,12 @@ async function main(): Promise<number> {
     }
   }
 
-  const cookie = cookiesPath ? await loadCookies(cookiesPath) : "";
-  if (cookie) {
+  if (await loadCookie()) {
     try {
-      const signedIn = await Innertube.create({ cache: new UniversalCache(false), cookie });
+      const session = await signedInSession();
       for (const [client, kind] of signedInOrder) {
         try {
-          const stream = await findStream(signedIn, videoId, client, kind, visitorData);
+          const stream = await findStream(session, videoId, client, kind, visitorData);
           log(`client=${client} signed in, contentLength=${stream.contentLength}`);
           await writeAnswer({ ...stream, signedIn: true });
           return 0;
@@ -406,7 +481,7 @@ async function main(): Promise<number> {
         }
       }
       // Expired cookies look like every client refusing; the account page tells them apart.
-      if (!(await accountAnswers(signedIn))) {
+      if (!(await accountAnswers(session))) {
         last = "the cookies file's sign-in was not accepted; export it again";
         log(last);
       }

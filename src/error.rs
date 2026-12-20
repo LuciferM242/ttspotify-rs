@@ -11,7 +11,7 @@ pub enum BotError {
     Usage(String),
     #[error("Spotify auth: {0}")]
     SpotifyAuth(String),
-    #[error("Spotify playback: {0}")]
+    #[error("Playback: {0}")]
     Playback(String),
     #[error("No results found")]
     NoResults,

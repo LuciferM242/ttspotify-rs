@@ -95,6 +95,7 @@ fn start_disposition(running: bool, stop_signalled: bool) -> StartAction {
 pub struct BotManager {
     instances: HashMap<String, BotInstance>,
     status_tx: crossbeam_channel::Sender<(String, BotStatus)>,
+    config_problems: Vec<String>,
 }
 
 impl BotManager {
@@ -102,11 +103,19 @@ impl BotManager {
         Self {
             instances: HashMap::new(),
             status_tx,
+            config_problems: Vec::new(),
         }
     }
 
+    /// Add every config not already known and return the new names. Files
+    /// that look like configs but cannot be used are logged and kept in
+    /// `config_problems`, since nothing else in the tray would mention them.
     pub fn load_configs(&mut self) -> Vec<String> {
-        let configs = crate::config::list_configs();
+        let (configs, problems) = crate::config::list_configs_and_problems();
+        for problem in &problems {
+            tracing::warn!("Config not loaded: {problem}");
+        }
+        self.config_problems = problems;
         let mut names = Vec::new();
         for (name, path) in configs {
             if !self.instances.contains_key(&name) {
@@ -116,6 +125,11 @@ impl BotManager {
             }
         }
         names
+    }
+
+    /// Why each unusable config file was passed over by the last load.
+    pub fn config_problems(&self) -> &[String] {
+        &self.config_problems
     }
 
     pub fn statuses(&self) -> Vec<(String, BotStatus)> {

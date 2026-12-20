@@ -12,7 +12,8 @@ configure on the audio side — install it, point it at a server, and it plays.
 
 ### Spotify
 
-Tracks, albums, playlists, search, and radio recommendations.
+Tracks, albums, playlists, an artist's top tracks, search, and radio
+recommendations.
 
 > A **Spotify Premium** account is required — free accounts will not work.
 
@@ -322,7 +323,7 @@ Send these to the bot in a **private message** — it only responds to PMs, not 
 
 | Command | Description |
 |---|---|
-| `p <query>` | Search and play a track, playlist, or album — a track you name plays next, ahead of a playlist or radio |
+| `p <query>` | Search and play a track, playlist, or album; a Spotify artist link plays the artist's top tracks — a track you name plays next, ahead of a playlist or radio |
 | `p` | Toggle play / pause |
 | `s` | Stop and clear the queue |
 | `n` | Next track |
@@ -340,7 +341,11 @@ Send these to the bot in a **private message** — it only responds to PMs, not 
 | `search <query>` | Search, then type a number to pick (`a` to cancel) |
 | `pick <N>` | Pick from the last search by number |
 | `radio [on\|off]` | Toggle recommendations when the queue runs out (autoplay on YouTube) |
-| `liked` | Play your liked songs: Spotify Liked Songs, or YouTube Music liked songs when a cookies file is set (alias: `fav`) |
+| `liked` | Play your liked songs: Spotify Liked Songs, or YouTube Music liked songs when a cookies file is set |
+| `fav` | Show your own favorites: a list the bot keeps for your TeamTalk username, with tracks from either service (alias: `favorite`) |
+| `fav add` | Add the playing track to your favorites (alias: `fav a`) |
+| `fav play [numbers]` | Play your favorites: all of them, or only the numbers given, such as `1,3,5`, `2:6` or `1,4,7:9` (alias: `fav p`) |
+| `fav remove [numbers]` | Remove those numbers from your favorites, or the playing track when no number is given (alias: `fav r`) |
 | `library [words]` | List your Spotify playlists, then type a number to play one; with words, only the playlists matching them, and a single match plays straight away (alias: `lib`, Spotify only) |
 | `sp` / `yt` | Switch between Spotify and YouTube |
 | `link` | URL of the current track |

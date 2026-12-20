@@ -17,15 +17,15 @@ teamtalk = { git = "https://github.com/LuciferM242/TeamTalkRust.git", branch = "
 # native-tls stack (OpenSSL) in favor of rustls (which the rest of the app
 # already uses), and drops librespot-playback's rodio/cpal speaker backend that
 # this bot never uses (audio goes to a custom TeamTalkSink, not local output).
-librespot-core = { git = "https://github.com/librespot-org/librespot", rev = "1599145bf2c98660d35b17817b3386767a7e4b42", default-features = false, features = ["rustls-tls-native-roots"] }
-librespot-playback = { git = "https://github.com/librespot-org/librespot", rev = "1599145bf2c98660d35b17817b3386767a7e4b42", default-features = false, features = ["rustls-tls-native-roots"] }
-librespot-metadata = { git = "https://github.com/librespot-org/librespot", rev = "1599145bf2c98660d35b17817b3386767a7e4b42", default-features = false, features = ["rustls-tls-native-roots"] }
-librespot-oauth = { git = "https://github.com/librespot-org/librespot", rev = "1599145bf2c98660d35b17817b3386767a7e4b42", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-core = { git = "https://github.com/librespot-org/librespot", rev = "15e02e86c72d96dd39d548e3749f00abe39ffdde", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-playback = { git = "https://github.com/librespot-org/librespot", rev = "15e02e86c72d96dd39d548e3749f00abe39ffdde", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-metadata = { git = "https://github.com/librespot-org/librespot", rev = "15e02e86c72d96dd39d548e3749f00abe39ffdde", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-oauth = { git = "https://github.com/librespot-org/librespot", rev = "15e02e86c72d96dd39d548e3749f00abe39ffdde", default-features = false, features = ["rustls-tls-native-roots"] }
 # The batched metadata endpoint is a protobuf request librespot-metadata does
 # not build: it asks for one track per call, which is one HTTP request per
 # track. Building the batch in spotify::batch needs the protobuf types
 # directly. Both are already in the tree as librespot dependencies.
-librespot-protocol = { git = "https://github.com/librespot-org/librespot", rev = "1599145bf2c98660d35b17817b3386767a7e4b42", default-features = false }
+librespot-protocol = { git = "https://github.com/librespot-org/librespot", rev = "15e02e86c72d96dd39d548e3749f00abe39ffdde", default-features = false }
 protobuf = "3"
 http = "1"
 
@@ -103,6 +103,10 @@ moka = { version = "0.12", features = ["sync"] }
 # code waits, and base64 carries the link to the terminal's clipboard (OSC 52).
 crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
 base64 = "0.22"
+
+[features]
+# Fault injection for the local live tests; never on in a release build.
+live-hooks = []
 
 [dev-dependencies]
 # Property tests over the queue: the index-drift class of bug that example

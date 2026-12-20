@@ -38,6 +38,19 @@ no_track_at_position = Нет трека на позиции {position}
 removed = Удалено: {name}
 queue_rm_usage = Использование: queue rm <номер>
 
+fav_empty = У вас пока нет избранного. Добавьте играющий трек командой: fav add
+fav_list_header = Ваше избранное ({count}):
+fav_added = Добавлено в избранное под номером {number}: {track}
+fav_already = Уже в избранном под номером {number}: {track}
+fav_full = Избранное заполнено ({max} треков). Сначала удалите что-нибудь.
+fav_removed_one = Удалено из избранного: {track}
+fav_removed_many = Удалено треков из избранного: {count}.
+fav_not_in_list = Нет в избранном: {track}
+fav_no_such_number = В избранном нет номера {got}. Всего треков: {count}.
+fav_usage = Использование: fav | fav add | fav play [номера] | fav remove [номера]\nНомера пишутся так: 1,3,5 или 2:6.
+fav_not_playable = Ни один из этих треков нельзя включить на этом боте.
+fav_not_saved = Не удалось сохранить избранное; ничего не изменено.
+
 # Режимы
 
 mode_repeat_track = Повтор трека включён
@@ -123,7 +136,7 @@ youtube_not_set_up = YouTube пока не может играть здесь: �
 help_overview_playback = Воспроизведение:\n  p <запрос>     Найти и включить трек, плейлист или альбом\n  p               Пауза или продолжение\n  s               Остановить и очистить очередь\n  n               Следующий трек\n  o               Предыдущий трек\n  replay          Начать трек заново\n  c               Информация о текущем треке\n\nОчередь:\n  queue           Показать очередь\n  queue clear     Удалить предстоящие треки\n  queue rm <N>    Удалить предстоящий трек номер N\n\nРежимы:\n  mode [r|rq|off]     Режим повтора\n  shuffle [on|off]    Перемешать предстоящие треки
 
 # Help lines for radio and liked songs, on both services.
-help_overview_spotify =   radio [on|off]      Включить радио (автоматические рекомендации)\n  liked               Включить любимые треки (также: fav)
+help_overview_spotify =   radio [on|off]      Включить радио (автоматические рекомендации)\n  liked               Включить любимые треки\n  fav                 Ваш собственный список избранного (h fav)
 help_overview_library =   library [слова]     Список плейлистов или сразу нужный плейлист
 
 # The rest of the main help listing: audio, search, service, bot.
@@ -138,7 +151,7 @@ help_overview_footer = \nАктивный сервис: {service}\nНапиши�
 # Shown for an unrecognised command or help topic.
 help_unknown = Неизвестная команда. Напишите h для списка команд.
 
-help_play = p / play\n  p <запрос>    Найти и включить первый результат.\n                Если уже играет, трек добавится в очередь.\n                Принимает названия, ссылки на треки, плейлисты и альбомы.\n  p             Без запроса переключает паузу и воспроизведение.\nПримеры:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
+help_play = p / play\n  p <запрос>    Найти и включить первый результат.\n                Если уже играет, трек добавится в очередь.\n                Принимает названия, ссылки на треки, плейлисты и альбомы.\n                Ссылка на исполнителя в Spotify включает его популярные треки.\n  p             Без запроса переключает паузу и воспроизведение.\nПримеры:\n  p photograph\n  p spotify:track:6rqhFgbbKwnb9MLmUQDhG6
 
 help_stop = s / stop\nОстановить воспроизведение и очистить очередь.
 
@@ -164,7 +177,9 @@ help_search = search <запрос>\n  Найти и показать резул
 
 help_radio = radio [on|off]\n  radio on   Включить радио. Когда очередь заканчивается,\n             бот сам находит рекомендации по альбому\n             или плейлисту Spotify, откуда она взята,\n             или по последнему треку.\n             Для плейлистов YouTube не срабатывает.\n  radio off  Выключить радио.\n  radio      Показать состояние радио.
 
-help_liked = liked / fav\nВключить любимые треки активного сервиса.\n  Spotify: ваши любимые треки.\n  YouTube: понравившиеся треки в YouTube Music. Нужен файл cookies с выполненным входом.
+help_liked = liked\nВключить любимые треки активного сервиса.\n  Spotify: ваши любимые треки.\n  YouTube: понравившиеся треки в YouTube Music. Нужен файл cookies с выполненным входом.
+
+help_fav = fav / favorite\nВаш собственный список избранных треков, хранится на этом боте под вашим именем пользователя.\n  fav              Показать список\n  fav add          Добавить играющий трек (также: fav a)\n  fav play         Включить весь список (также: fav p)\n  fav play 1,3,5   Включить только эти номера\n  fav play 2:6     Включить номера со 2 по 6\n  fav remove 4     Удалить номер 4 (также: fav r)\n  fav remove       Удалить играющий трек\nНомера и диапазоны можно сочетать: 1,4,7:9
 
 help_link = link / url\nПолучить ссылку на текущий трек.\nОткройте её в приложении сервиса или поделитесь с другими.
 

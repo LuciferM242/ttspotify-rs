@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod cache;
+pub mod favorites;
 pub mod queue;
 pub mod commands;
 pub mod fuzzy;

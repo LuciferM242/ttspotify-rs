@@ -194,20 +194,20 @@ fn abandoned_partials(
         .collect()
 }
 
-/// Every cached file, with its size and when it was last played.
-fn entries() -> Vec<Entry> {
+/// Every cached file under `dirs`, with its size and when it was last played.
+fn entries(dirs: &[PathBuf]) -> Vec<Entry> {
     let mut out = Vec::new();
-    for dir in clearable_dirs() {
-        collect(&dir, &mut out);
+    for dir in dirs {
+        collect(dir, &mut out);
     }
     out
 }
 
-/// Every half-finished download, with when it was last written to.
-fn partial_entries() -> Vec<Entry> {
+/// Every half-finished download under `dirs`, with when it was last written to.
+fn partial_entries(dirs: &[PathBuf]) -> Vec<Entry> {
     let mut out = Vec::new();
-    for dir in clearable_dirs() {
-        collect_matching(&dir, &mut out, true);
+    for dir in dirs {
+        collect_matching(dir, &mut out, true);
     }
     out
 }
@@ -244,8 +244,12 @@ fn collect_matching(dir: &Path, out: &mut Vec<Entry>, want_partial: bool) {
 /// Apply the cache policy: drop what is stale, then what is least recently
 /// played, until the total fits.
 pub fn sweep(limit: Option<u64>, keep: std::time::Duration) -> Swept {
+    sweep_dirs(&clearable_dirs(), limit, keep)
+}
+
+fn sweep_dirs(dirs: &[PathBuf], limit: Option<u64>, keep: std::time::Duration) -> Swept {
     let now = std::time::SystemTime::now();
-    let doomed = plan_eviction(entries(), limit, keep, now);
+    let doomed = plan_eviction(entries(dirs), limit, keep, now);
     let mut swept = Swept::default();
     for e in doomed {
         if std::fs::remove_file(&e.path).is_ok() {
@@ -255,7 +259,7 @@ pub fn sweep(limit: Option<u64>, keep: std::time::Duration) -> Swept {
     }
     // Downloads that were cut short - a skip, a stop, a crash - leave a .part
     // file behind that no eviction rule would ever pick up.
-    for e in abandoned_partials(partial_entries(), now, ABANDONED_PARTIAL_AFTER) {
+    for e in abandoned_partials(partial_entries(dirs), now, ABANDONED_PARTIAL_AFTER) {
         if std::fs::remove_file(&e.path).is_ok() {
             swept.removed += 1;
             swept.freed += e.size;
@@ -802,6 +806,75 @@ mod tests {
         assert!(!orphan.exists(), "the abandoned download should be gone");
         assert!(live.exists(), "a download in progress must stay");
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    fn backdate(path: &Path, by: Duration) {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - by))
+            .unwrap();
+    }
+
+    #[test]
+    fn over_the_limit_a_download_in_flight_survives_the_real_sweep() {
+        let cache = scratch("inflight");
+        let dirs = clearable_dirs_under(&cache);
+        let old = cache.join("spotify_cache/audio/a9/old");
+        let newer = cache.join("youtube/newer.m4a");
+        let busy = cache.join("youtube/busy.1-0.part");
+        let orphan = cache.join("youtube/orphan.1-1.part");
+        write(&old, 3000);
+        write(&newer, 3000);
+        write(&busy, 50_000);
+        write(&orphan, 4000);
+        backdate(&old, 2 * DAY);
+        backdate(&newer, DAY);
+        backdate(&orphan, Duration::from_secs(2 * 60 * 60));
+        // Held open and written to, as a running download is.
+        let mut writer = std::fs::OpenOptions::new().append(true).open(&busy).unwrap();
+
+        let swept = sweep_dirs(&dirs, Some(4000), 30 * DAY);
+
+        assert_eq!(swept, Swept { removed: 2, freed: 3000 + 4000 });
+        assert!(!old.exists(), "the least recently played goes first");
+        assert!(newer.exists(), "the rest fits the limit");
+        assert!(!orphan.exists(), "an abandoned download is reaped");
+        assert!(busy.exists(), "a download in flight is never evicted by size");
+        use std::io::Write as _;
+        writer.write_all(&[1; 10]).unwrap();
+        drop(writer);
+        assert_eq!(std::fs::metadata(&busy).unwrap().len(), 50_010);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn two_bots_sweeping_at_once_both_finish_and_empty_the_cache() {
+        let cache = scratch("two_sweeps");
+        let dirs = clearable_dirs_under(&cache);
+        for i in 0..40 {
+            let f = cache.join(format!("youtube/t{i}.m4a"));
+            write(&f, 100);
+            backdate(&f, 40 * DAY);
+        }
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| sweep_dirs(&dirs, Some(u64::MAX), 7 * DAY));
+            let b = s.spawn(|| sweep_dirs(&dirs, Some(u64::MAX), 7 * DAY));
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        // Windows can report one file deleted by both, so only the bounds hold.
+        assert!(a.removed + b.removed >= 40);
+        assert!(a.removed <= 40 && b.removed <= 40);
+        assert_eq!(dir_size(&cache), 0);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_sweep_of_a_cache_that_does_not_exist_does_nothing() {
+        let cache = scratch("sweep_missing").join("nope");
+        let swept = sweep_dirs(&clearable_dirs_under(&cache), Some(0), DAY);
+        assert_eq!(swept, Swept::default());
     }
 
     #[test]
