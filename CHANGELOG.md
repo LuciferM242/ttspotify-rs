@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.2] - 2026-12-20
 
 ### Added
 - `p` takes a Spotify artist link and plays the artist's top tracks.
