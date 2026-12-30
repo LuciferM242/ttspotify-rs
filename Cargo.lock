@@ -3285,7 +3285,7 @@ dependencies = [
 [[package]]
 name = "rustypipe"
 version = "0.11.4"
-source = "git+https://codeberg.org/ThetaDev/rustypipe?rev=6035e6db4e613038e14fe775f0d2eae889737d93#6035e6db4e613038e14fe775f0d2eae889737d93"
+source = "git+https://github.com/LuciferM242/rustypipe?rev=6035e6db4e613038e14fe775f0d2eae889737d93#6035e6db4e613038e14fe775f0d2eae889737d93"
 dependencies = [
  "data-encoding",
  "fancy-regex",
