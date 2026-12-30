@@ -224,7 +224,7 @@ impl Queue {
             // Everything is about to be drained back into the queue, so the
             // cap must not eat the front of it first.
             self.retire_current(false);
-            self.upcoming.extend(self.history.drain(..));
+            self.upcoming.append(&mut self.history);
             // A new lap: numbering starts from the top again.
             self.played_total = 0;
             if shuffle {
