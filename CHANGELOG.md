@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `url <link or path>` plays audio from outside Spotify and YouTube: direct
+  links, public Google Drive and Dropbox files, internet radio with its song
+  titles, M3U and PLS playlists, and files on the bot's own device by their full
+  path. MP3, M4A, AAC, FLAC, WAV, AIFF, OGG and Opus work. `url` alone still
+  shows the link of the current track.
+- `files` lists the audio files uploaded to the bot's channel, to play one by
+  number. It starts while the file is still downloading, and the copy is deleted
+  afterwards.
+- `localFiles` in a bot's config, also in the tray settings, `edit` and the setup
+  wizard, lets `url` play files from the bot's device. It is off by default; when
+  it is on, everyone who can message the bot can use it.
+
 ## [1.2.2] - 2026-12-20
 
 ### Added
