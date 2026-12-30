@@ -401,6 +401,12 @@ pub fn run_wizard(
     }
 
     println!();
+    println!("Files on this device");
+    println!("  The url command plays links and, given a path, audio files on this device.");
+    println!("  Anyone who can message the bot could then play them. Links work either way.");
+    config.local_files = or_cancel!(ask_bool("Let anyone play files on this device", false));
+
+    println!();
     println!("Kicks");
     config.rejoin_after_kick_seconds = or_cancel!(ask_kick_delay(None));
 

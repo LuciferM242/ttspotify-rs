@@ -343,6 +343,10 @@ fn edit_services(config: &mut BotConfig) {
         edited.youtube_country = country;
         edited.youtube_language = language;
     }
+    let Some(local_files) = ask_bool("Let anyone play files on this device with url", config.local_files) else {
+        return;
+    };
+    edited.local_files = local_files;
     *config = edited;
 }
 

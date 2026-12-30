@@ -93,6 +93,7 @@ pub struct ConfigForm {
     pub radio_batch_size: i32,
     pub radio_delay: String,
     pub search_limit: i32,
+    pub local_files: bool,
 }
 
 impl ConfigForm {
@@ -137,6 +138,7 @@ impl ConfigForm {
             radio_batch_size: cfg.radio_batch_size as i32,
             radio_delay: cfg.radio_delay.to_string(),
             search_limit: cfg.search_limit as i32,
+            local_files: cfg.local_files,
         }
     }
 
@@ -225,6 +227,7 @@ impl ConfigForm {
         cfg.radio_batch_size = self.radio_batch_size.clamp(0, 255) as u8;
         cfg.radio_delay = self.radio_delay.trim().parse().unwrap_or(original.radio_delay);
         cfg.search_limit = self.search_limit.clamp(0, 255) as u8;
+        cfg.local_files = self.local_files;
 
         cfg
     }
@@ -511,4 +514,12 @@ mod tests {
         assert_eq!(ADMIN_MODES.len(), ADMIN_MODE_LABELS.len());
     }
 
+    #[test]
+    fn device_files_are_off_until_turned_on_and_then_stay_on() {
+        let mut form = ConfigForm::from_config(&BotConfig::default());
+        assert!(!form.local_files, "off unless turned on");
+        form.local_files = true;
+        let saved = form.apply(&BotConfig::default());
+        assert!(saved.local_files && ConfigForm::from_config(&saved).local_files);
+    }
 }

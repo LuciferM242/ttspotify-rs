@@ -83,6 +83,7 @@ struct RadioPage {
     batch: gui::Edit,
     delay: gui::Edit,
     search_limit: gui::Edit,
+    local_files: gui::CheckBox,
 }
 
 /// Open the config editor.
@@ -148,6 +149,7 @@ pub fn show(
         batch: gui::Edit::new_dlg(&radio_pg, IDC_RADIO_BATCH, (gui::Horz::None, gui::Vert::None)),
         delay: gui::Edit::new_dlg(&radio_pg, IDC_RADIO_DELAY, (gui::Horz::None, gui::Vert::None)),
         search_limit: gui::Edit::new_dlg(&radio_pg, IDC_SEARCH_LIMIT, (gui::Horz::None, gui::Vert::None)),
+        local_files: gui::CheckBox::new_dlg(&radio_pg, IDC_LOCAL_FILES, (gui::Horz::None, gui::Vert::None)),
     });
 
     let _tab = gui::Tab::new_dlg(
@@ -230,6 +232,7 @@ pub fn show(
             let _ = radio.batch.set_text(&form.radio_batch_size.to_string());
             let _ = radio.delay.set_text(&form.radio_delay);
             let _ = radio.search_limit.set_text(&form.search_limit.to_string());
+            radio.local_files.set_check(form.local_files);
             server.admin_mode.items().select(Some(form.admin_mode_index));
             let _ = server.admin_users.set_text(&form.admin_users);
             // One combo, "Never" first: a radio pair spoke only its own
@@ -502,6 +505,7 @@ fn read_form(server: &ServerPage, audio: &AudioPage, radio: &RadioPage) -> Confi
         radio_batch_size: number(&radio.batch, 1),
         radio_delay: text(&radio.delay),
         search_limit: number(&radio.search_limit, 5),
+        local_files: radio.local_files.is_checked(),
     }
 }
 

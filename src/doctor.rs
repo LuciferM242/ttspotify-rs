@@ -238,6 +238,7 @@ pub fn report() {
                     config.tcp_port,
                     describe_services(config.enabled_services.spotify, config.enabled_services.youtube)
                 );
+                println!("    plays files on this device: {}", yes_no(config.local_files));
             }
             Err(e) => {
                 println!("    config will not load: {e}");

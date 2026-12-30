@@ -194,6 +194,7 @@ END
 #define IDC_RADIO_BATCH   662
 #define IDC_RADIO_DELAY   663
 #define IDC_SEARCH_LIMIT  664
+#define IDC_LOCAL_FILES   665
 
 IDD_CONFIG DIALOGEX 0, 0, 330, 442
 STYLE 0x80000000 | 0x00C00000 | 0x00080000 | 0x00000080 | 0x00000800 | 0x00000040
@@ -297,6 +298,7 @@ BEGIN
     EDITTEXT        IDC_RADIO_DELAY,           106,  38,  60, 13, 0x0080 | 0x00010000 | 0x00800000
     LTEXT           "&Search limit:",      -1,  6,  56, 96, 10
     EDITTEXT        IDC_SEARCH_LIMIT,          106,  54,  60, 13, 0x0080 | 0x2000 | 0x00010000 | 0x00800000
+    AUTOCHECKBOX    "Let anyone &play files on this computer", IDC_LOCAL_FILES, 106, 72, 194, 12
 END
 
 // --- Spotify sign-in: choose how ------------------------------------------
