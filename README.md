@@ -37,6 +37,28 @@ extension:
 4. **Close the incognito window** (do *not* log out) so the exported cookies stay valid.
 5. Put the file where the bot looks for it — `data/config/cookies.txt` (Windows) or `~/.config/ttspotify/config/cookies.txt` (Linux) — or set `youtubeCookiesFile` in your config to its path.
 
+### Links, files and radio
+
+`url` plays audio that is on neither service. It takes:
+
+- a direct link to an audio file (MP3, M4A, AAC, FLAC, WAV, AIFF, OGG or Opus)
+- a public Google Drive or Dropbox link to one
+- a direct internet radio link; the station's song titles are shown
+- a link to an M3U or PLS playlist
+- the full path of an audio or playlist file on the bot's device, such as
+  `C:\Music\song.mp3` or `/home/me/music/song.mp3`
+
+`files` plays audio files uploaded to the TeamTalk channel the bot is in.
+
+Anyone who can message the bot can use both. Playing files on the device is off
+until you set `localFiles` to `true` or turn it on in the settings, because it
+opens every audio file the bot can read to everyone; links and channel files
+always work. Links into the bot's own network are
+refused, and so are Windows network paths (`\\server\share`).
+
+HLS streams (`.m3u8`) are not supported. Low-bitrate AAC+ stations play, but
+sound duller than in other players.
+
 ### Limiting a bot to one service
 
 A bot can be restricted to just one of the two. Setup asks, on Windows and on
@@ -275,6 +297,7 @@ Common fields you might edit (the wizard sets sensible defaults for the rest):
 | `defaultService` | `Spotify` or `YouTube` on startup (capitalisation does not matter) |
 | `enabledServices` | which services this bot may use at all, e.g. `["youtube"]`. Missing means both |
 | `youtubeCookiesFile` | path to your YouTube `cookies.txt` (optional) |
+| `localFiles` | whether `url` may play files from the bot's own device, `false` by default. When it is `true`, anyone who can message the bot can play them |
 | `youtubeCountry` | location YouTube searches are made from, e.g. `"IN"`. Empty is YouTube's default, the United States |
 | `youtubeLanguage` | language YouTube answers in, e.g. `"en-GB"`. Empty is YouTube's default, English (US) |
 | `adminMode` | who may use admin commands: `Everyone`, `TtRights`, `List`, or `Both` (default) |
@@ -324,6 +347,8 @@ Send these to the bot in a **private message** — it only responds to PMs, not 
 | Command | Description |
 |---|---|
 | `p <query>` | Search and play a track, playlist, or album; a Spotify artist link plays the artist's top tracks — a track you name plays next, ahead of a playlist or radio |
+| `url <link or path>` | Play a direct audio link, a playlist file, a radio stream, a public Google Drive or Dropbox file, or a file on the bot's device (see [Links, files and radio](#links-files-and-radio)) |
+| `files [words]` | List the audio files uploaded to the bot's channel, then type a number to play one; with words, only the files whose name has them |
 | `p` | Toggle play / pause |
 | `s` | Stop and clear the queue |
 | `n` | Next track |
@@ -348,7 +373,7 @@ Send these to the bot in a **private message** — it only responds to PMs, not 
 | `fav remove [numbers]` | Remove those numbers from your favorites, or the playing track when no number is given (alias: `fav r`) |
 | `library [words]` | List your Spotify playlists, then type a number to play one; with words, only the playlists matching them, and a single match plays straight away (alias: `lib`, Spotify only) |
 | `sp` / `yt` | Switch between Spotify and YouTube |
-| `link` | URL of the current track |
+| `link` | URL of the current track (alias: `url` with nothing after it) |
 | `lang [code]` | Show available languages, or set yours (`lang clear` to reset) |
 | `cn <name>` | Change the bot's nickname |
 | `gender` | Set the bot's gender |
@@ -370,15 +395,15 @@ Admin-only (see [Admin permissions](#admin-permissions)):
 Building needs Rust 1.88 or newer. A distribution's packaged Rust is often
 older, so the setup scripts below install or update it through rustup.
 
-Build prerequisites — **Linux:** gcc, pkg-config, libssl-dev, libclang-dev, and
+Build prerequisites — **Linux:** gcc, cmake, pkg-config, libssl-dev, libclang-dev, and
 the runtime libraries listed under Installation (libpulse and ALSA).
 **Windows:** Visual Studio Build Tools with the **Desktop development with C++**
-workload, plus LLVM.
+workload, plus LLVM and CMake.
 
 On Windows you must install the [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 yourself first (the script only checks for them). The helper scripts install the
-rest — Rust and LLVM. The Windows GUI is native Win32, so there is no toolkit
-to build and CMake and Ninja are no longer needed.
+rest: Rust, LLVM and CMake, which builds the Opus decoder. The Windows GUI is
+native Win32, so there is no toolkit to build.
 
 Linux (x86_64 and aarch64):
 
