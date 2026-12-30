@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::error::BotError;
 
 /// Directories under `cache/` holding nothing but re-downloadable audio.
-const CLEARABLE: [&str; 2] = ["spotify_cache/audio", "youtube"];
+const CLEARABLE: [&str; 3] = ["spotify_cache/audio", "youtube", "files"];
 
 /// Never cleared, wherever it turns up.
 const PROTECTED: &str = "TEAMTALK_DLL";

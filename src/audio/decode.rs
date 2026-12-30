@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Sender;
 use rubato::{Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction};
 use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Channels, Signal};
-use symphonia::core::codecs::{Decoder, DecoderOptions};
+use symphonia::core::codecs::{CodecRegistry, Decoder, DecoderOptions};
 use symphonia::core::conv::IntoSample;
-use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::errors::{Error as SymphoniaError, SeekErrorKind};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTagKey};
 use symphonia::core::probe::Hint;
 use symphonia::core::sample::Sample;
 use symphonia::core::units::{Time, TimeBase};
@@ -62,6 +62,10 @@ pub(crate) struct Decoding {
     pub track_id: u32,
     pub src_rate: u32,
     time_base: Option<TimeBase>,
+    /// From the file's tags.
+    pub title: Option<String>,
+    /// 0 when unknown.
+    pub duration_ms: u32,
 }
 
 impl Decoding {
@@ -89,20 +93,62 @@ pub(crate) fn open_decoding(source: Box<dyn MediaSource>, extension: Option<&str
     if let Some(extension) = extension {
         hint.with_extension(extension);
     }
-    let probed = symphonia::default::get_probe()
+    let mut probed = symphonia::default::get_probe()
         .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(|e| format!("probe: {e}"))?;
     let (track_id, src_rate, time_base, decoder) = start_decoder(probed.format.as_ref())?;
-    Ok(Decoding { format: probed.format, decoder, track_id, src_rate, time_base })
+    // Tags sit before the audio or inside the container, depending on the format.
+    let before = probed.metadata.get().and_then(|m| m.current().and_then(tag_title));
+    let title = before.or_else(|| probed.format.metadata().current().and_then(tag_title));
+    let duration_ms = duration_ms(probed.format.as_ref(), src_rate);
+    Ok(Decoding { format: probed.format, decoder, track_id, src_rate, time_base, title, duration_ms })
 }
 
-fn start_decoder(
-    format: &dyn FormatReader,
-) -> Result<(u32, u32, Option<TimeBase>, Box<dyn Decoder>), String> {
+/// `Artist - Title`, or the title alone.
+fn tag_title(tags: &MetadataRevision) -> Option<String> {
+    let find = |key: StandardTagKey| {
+        let tag = tags.tags().iter().find(|t| t.std_key == Some(key))?;
+        let text = crate::files::types::clean_title(&tag.value.to_string());
+        (!text.is_empty()).then_some(text)
+    };
+    let title = find(StandardTagKey::TrackTitle)?;
+    Some(match find(StandardTagKey::Artist) {
+        Some(artist) => crate::files::types::clean_title(&format!("{artist} - {title}")),
+        None => title,
+    })
+}
+
+/// 0 when the container does not say.
+fn duration_ms(format: &dyn FormatReader, src_rate: u32) -> u32 {
+    let Some(params) = format.default_track().map(|t| &t.codec_params) else { return 0 };
+    let Some(frames) = params.n_frames else { return 0 };
+    let time = params.time_base.unwrap_or(TimeBase::new(1, src_rate)).calc_time(frames);
+    (time.seconds as f64 * 1000.0 + time.frac * 1000.0).min(u32::MAX as f64) as u32
+}
+
+/// Symphonia's own codecs and Opus, which it does not have.
+fn codecs() -> &'static CodecRegistry {
+    static CODECS: std::sync::OnceLock<CodecRegistry> = std::sync::OnceLock::new();
+    CODECS.get_or_init(|| {
+        let mut codecs = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codecs);
+        codecs.register_all::<symphonia_adapter_libopus::OpusDecoder>();
+        codecs
+    })
+}
+
+/// Track id, sample rate, time base and decoder.
+type Started = (u32, u32, Option<TimeBase>, Box<dyn Decoder>);
+
+fn start_decoder(format: &dyn FormatReader) -> Result<Started, String> {
     let track = format.default_track().ok_or_else(|| "no default track".to_string())?;
     let params = &track.codec_params;
     let src_rate = params.sample_rate.ok_or_else(|| "missing sample_rate".to_string())?;
-    let decoder = symphonia::default::get_codecs()
+    // Resampling makes a very low rate many times larger in memory.
+    if !(4_000..=768_000).contains(&src_rate) {
+        return Err(format!("unlikely sample rate {src_rate}"));
+    }
+    let decoder = codecs()
         .make(params, &DecoderOptions::default())
         .map_err(|e| format!("decoder make: {e}"))?;
     Ok((track.id, src_rate, params.time_base, decoder))
@@ -114,6 +160,9 @@ pub(crate) enum Seeking {
     Native { priming: u64 },
     /// A fragmented stream: reopen at the fragment holding the target.
     Segments { layout: Layout, init: Arc<[u8]>, store: Arc<BlockStore> },
+    /// Playing in order from an unseekable source; the first seek opens it
+    /// again as a seekable one.
+    Reopen { open: Box<dyn Fn() -> Result<Decoding, String> + Send> },
     /// A stream with no beginning or end.
     Live,
 }
@@ -174,7 +223,7 @@ pub(crate) fn drop_leading(buf_l: &mut Vec<f32>, buf_r: &mut Vec<f32>, from: usi
 /// `start_skip` decoded frames are discarded first.
 pub(crate) fn run_decode(
     mut dec: Decoding,
-    seeking: Seeking,
+    mut seeking: Seeking,
     start_skip: u64,
     keepalive: Option<Touch>,
     out: Output,
@@ -191,6 +240,7 @@ pub(crate) fn run_decode(
     // Only this thread knows audio is really playing; `p` answered "loading" forever without it.
     let mut reported_playing = false;
     let mut last_touch = None;
+    let mut was_paused = false;
 
     loop {
         if ctrl.stopped.load(Ordering::Relaxed) {
@@ -207,16 +257,27 @@ pub(crate) fn run_decode(
             }
             keep_alive(&keepalive, &mut last_touch);
             std::thread::sleep(Duration::from_millis(50));
-            // What a live stream buffered is old by now; the caller reconnects.
-            if matches!(seeking, Seeking::Live) && !ctrl.paused.load(Ordering::Relaxed) {
-                return Ok(Ended::Resumed);
-            }
+            was_paused = true;
+        }
+        // What a live stream buffered is old by now; the caller reconnects.
+        if was_paused && matches!(seeking, Seeking::Live) {
+            return Ok(Ended::Resumed);
         }
 
         if ctrl.seek_requested.swap(false, Ordering::Relaxed) {
             let target = ctrl.seek_to_ms.load(Ordering::Relaxed);
+            if let Seeking::Reopen { open } = &seeking {
+                match open() {
+                    Ok(next) => {
+                        dec = next;
+                        seeking = Seeking::Native { priming: 0 };
+                    }
+                    Err(_) if ctrl.stopped.load(Ordering::Relaxed) => return Ok(Ended::Done),
+                    Err(e) => tracing::warn!("Opening the file again to seek failed: {e}"),
+                }
+            }
             let landed = match &seeking {
-                Seeking::Live => false,
+                Seeking::Live | Seeking::Reopen { .. } => false,
                 Seeking::Native { priming } => {
                     let rate = dec.src_rate as u64;
                     let frames = target as u64 * rate / 1000 + priming;
@@ -229,6 +290,10 @@ pub(crate) fn run_decode(
                             true
                         }
                         Err(SymphoniaError::IoError(ref e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                            tracing::debug!("Seek to {target}ms is past the end; ending track");
+                            return Ok(Ended::Done);
+                        }
+                        Err(SymphoniaError::SeekError(SeekErrorKind::OutOfRange)) => {
                             tracing::debug!("Seek to {target}ms is past the end; ending track");
                             return Ok(Ended::Done);
                         }
@@ -355,6 +420,7 @@ pub(crate) fn run_decode(
                     Ok(()) => break,
                     Err(crossbeam_channel::TrySendError::Full(returned)) => {
                         frame = Some(returned);
+                        was_paused |= ctrl.paused.load(Ordering::Relaxed);
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     Err(crossbeam_channel::TrySendError::Disconnected(_)) => return Ok(Ended::Done),
@@ -610,5 +676,54 @@ mod tests {
         let (mut l, mut r) = (Vec::new(), Vec::new());
         extend_planar(&AudioBufferRef::F32(std::borrow::Cow::Owned(buf)), &mut l, &mut r);
         assert!(l.iter().chain(&r).all(|s| *s > 0.3), "{l:?} {r:?}");
+    }
+
+    /// Broken files may stop their own playback, never the process.
+    #[rstest::rstest]
+    #[case("mp3", include_bytes!("../files/testdata/tone.mp3"))]
+    #[case("flac", include_bytes!("../files/testdata/tone.flac"))]
+    #[case("wav", include_bytes!("../files/testdata/tone.wav"))]
+    #[case("ogg", include_bytes!("../files/testdata/tone.ogg"))]
+    #[case("opus", include_bytes!("../files/testdata/tone.opus"))]
+    #[case("aac", include_bytes!("../files/testdata/tone.aac"))]
+    #[case("m4a", include_bytes!("../files/testdata/tone.m4a"))]
+    #[case("aiff", include_bytes!("../files/testdata/tone.aiff"))]
+    #[ignore = "half a minute of random damage, run by hand after a symphonia update"]
+    #[tokio::test]
+    async fn damaged_files_do_not_end_the_process(#[case] name: &'static str, #[case] data: &'static [u8]) {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(1);
+        let (mut runs, mut broke) = (0, std::collections::BTreeMap::<String, u32>::new());
+        std::panic::set_hook(Box::new(|_| {}));
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(30) {
+            let mut bytes = data.to_vec();
+            for _ in 0..rng.gen_range(1..12) {
+                // Headers matter most, so half the damage lands there.
+                let end = if rng.gen() { bytes.len().min(400) } else { bytes.len() };
+                let at = rng.gen_range(0..end);
+                bytes[at] = if rng.gen() { rng.gen() } else { [0, 1, 0x7f, 0x80, 0xff][rng.gen_range(0..5)] };
+            }
+            let work = crate::audio::contain::run(move || {
+                let Ok(mut dec) = open_decoding(Box::new(std::io::Cursor::new(bytes)), Some(name)) else {
+                    return Ok(());
+                };
+                let (mut l, mut r) = (Vec::new(), Vec::new());
+                for _ in 0..500 {
+                    let Ok(packet) = dec.format.next_packet() else { break };
+                    if let Ok(decoded) = dec.decoder.decode(&packet) {
+                        extend_planar(&decoded, &mut l, &mut r);
+                    }
+                }
+                Ok(())
+            });
+            runs += 1;
+            match tokio::time::timeout(Duration::from_secs(5), work).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => *broke.entry(e).or_default() += 1,
+                Err(_) => *broke.entry("still busy after 5s".into()).or_default() += 1,
+            }
+        }
+        println!("{name}: {runs} files, {broke:?}");
     }
 }

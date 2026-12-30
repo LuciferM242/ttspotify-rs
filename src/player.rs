@@ -44,10 +44,12 @@ pub fn player_for<'a>(
     service: Service,
     spotify: &'a dyn MediaPlayer,
     youtube: &'a dyn MediaPlayer,
+    files: &'a dyn MediaPlayer,
 ) -> &'a dyn MediaPlayer {
     match service {
         Service::Spotify => spotify,
         Service::YouTube => youtube,
+        Service::File => files,
     }
 }
 
@@ -59,20 +61,22 @@ mod tests {
     fn seek_on_a_spotify_track_reaches_only_the_spotify_player() {
         let mut spotify = MockMediaPlayer::new();
         let mut youtube = MockMediaPlayer::new();
+        let files = MockMediaPlayer::new();
         spotify.expect_seek().times(1).withf(|ms| *ms == 30_000).return_const(true);
         youtube.expect_seek().never();
 
-        assert!(player_for(Service::Spotify, &spotify, &youtube).seek(30_000));
+        assert!(player_for(Service::Spotify, &spotify, &youtube, &files).seek(30_000));
     }
 
     #[test]
     fn seek_on_a_youtube_track_reaches_only_the_youtube_player() {
         let mut spotify = MockMediaPlayer::new();
         let mut youtube = MockMediaPlayer::new();
+        let files = MockMediaPlayer::new();
         youtube.expect_seek().times(1).withf(|ms| *ms == 5_000).return_const(true);
         spotify.expect_seek().never();
 
-        assert!(player_for(Service::YouTube, &spotify, &youtube).seek(5_000));
+        assert!(player_for(Service::YouTube, &spotify, &youtube, &files).seek(5_000));
     }
 
     #[test]
@@ -81,54 +85,56 @@ mod tests {
         // track was paused, because its own player was sitting stopped.
         let mut spotify = MockMediaPlayer::new();
         let mut youtube = MockMediaPlayer::new();
+        let files = MockMediaPlayer::new();
         youtube.expect_pause().times(1).return_const(());
         spotify.expect_pause().never();
 
-        player_for(Service::YouTube, &spotify, &youtube).pause();
+        player_for(Service::YouTube, &spotify, &youtube, &files).pause();
     }
 
     #[test]
     fn resume_reaches_only_the_player_that_is_paused() {
         let mut spotify = MockMediaPlayer::new();
         let mut youtube = MockMediaPlayer::new();
+        let files = MockMediaPlayer::new();
         spotify.expect_play().times(1).return_const(());
         youtube.expect_play().never();
 
-        player_for(Service::Spotify, &spotify, &youtube).play();
+        player_for(Service::Spotify, &spotify, &youtube, &files).play();
     }
 
     #[test]
     fn preload_routes_by_service_too() {
         let mut spotify = MockMediaPlayer::new();
         let mut youtube = MockMediaPlayer::new();
+        let files = MockMediaPlayer::new();
         spotify.expect_preload().times(1)
             .withf(|uri| uri == "spotify:track:abc").return_const(());
         youtube.expect_preload().never();
 
-        player_for(Service::Spotify, &spotify, &youtube).preload("spotify:track:abc");
+        player_for(Service::Spotify, &spotify, &youtube, &files).preload("spotify:track:abc");
     }
 
     /// Every method on the trait routes by service, not just the two above —
     /// a new method wired to the wrong player would fail silently.
     #[test]
     fn load_play_pause_and_stop_all_route_to_the_owning_player() {
-        for service in [Service::Spotify, Service::YouTube] {
+        for service in [Service::Spotify, Service::YouTube, Service::File] {
+            // The other two expect nothing, so any call on them fails the test.
             let mut spotify = MockMediaPlayer::new();
             let mut youtube = MockMediaPlayer::new();
-            let (target, other) = match service {
-                Service::Spotify => (&mut spotify, &mut youtube),
-                Service::YouTube => (&mut youtube, &mut spotify),
+            let mut files = MockMediaPlayer::new();
+            let target = match service {
+                Service::Spotify => &mut spotify,
+                Service::YouTube => &mut youtube,
+                Service::File => &mut files,
             };
             target.expect_load().times(1).return_const(());
             target.expect_play().times(1).return_const(());
             target.expect_pause().times(1).return_const(());
             target.expect_stop().times(1).return_const(());
-            other.expect_load().never();
-            other.expect_play().never();
-            other.expect_pause().never();
-            other.expect_stop().never();
 
-            let player = player_for(service, &spotify, &youtube);
+            let player = player_for(service, &spotify, &youtube, &files);
             player.load("uri");
             player.play();
             player.pause();

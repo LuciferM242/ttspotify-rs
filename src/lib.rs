@@ -3,6 +3,7 @@ pub mod audio_cache;
 pub mod bot;
 pub mod config;
 pub mod error;
+pub mod files;
 #[cfg(windows)]
 pub mod gui_native;
 pub mod hints;

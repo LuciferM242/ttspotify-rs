@@ -104,6 +104,10 @@ impl Queue {
         self.current.as_ref()
     }
 
+    pub fn current_mut(&mut self) -> Option<&mut QueueEntry> {
+        self.current.as_mut()
+    }
+
     /// Nothing playing and nothing to play.
     pub fn is_empty(&self) -> bool {
         self.current.is_none() && self.next_up.is_empty() && self.upcoming.is_empty()

@@ -133,6 +133,7 @@ pub fn install_panic_hook() {
                 let _ = f.flush();
             }
         }
+        crate::audio::contain::hold_after_panic();
         // Preserve any prior hook behavior (e.g. default abort message).
         default_hook(info);
     }));

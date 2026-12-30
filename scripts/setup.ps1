@@ -57,7 +57,14 @@ if (Get-Command rustc -ErrorAction SilentlyContinue) {
     Info "Rust installed: $(rustc --version)"
 }
 
-# The GUI is native Win32 (winsafe): no CMake, Ninja or toolkit downloads.
+# CMake builds the Opus decoder.
+if (Get-Command cmake -ErrorAction SilentlyContinue) {
+    Info "CMake already installed."
+} else {
+    Info "Installing CMake (required for the Opus decoder)..."
+    winget install Kitware.CMake --silent --accept-package-agreements --accept-source-agreements
+    $env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("PATH", "User")
+}
 
 # LLVM/Clang (required by teamtalk-sys bindgen)
 if (Get-Command clang -ErrorAction SilentlyContinue) {

@@ -1,11 +1,12 @@
 //! Each user's own favorites, kept on the bot: one list per TeamTalk
-//! username, holding tracks from either service.
+//! username, holding tracks from any service.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::types::{FileRef, FileTrack};
 use crate::services::Service;
 use crate::spotify::types::SpotifyTrack;
 use crate::track::Track;
@@ -18,6 +19,7 @@ pub const MAX_FAVORITES: usize = 500;
 /// to the in-memory track types.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Saved {
+    #[serde(deserialize_with = "saved_service")]
     service: Service,
     id: String,
     /// Spotify only: the uri the player starts.
@@ -28,6 +30,16 @@ struct Saved {
     #[serde(default)]
     album: String,
     duration_ms: u32,
+}
+
+/// `File` tags tracks but is no service a config may name, so `Service` itself
+/// does not read it.
+fn saved_service<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Service, D::Error> {
+    let raw = String::deserialize(deserializer)?;
+    if raw.eq_ignore_ascii_case(Service::File.name()) {
+        return Ok(Service::File);
+    }
+    Service::parse(&raw).ok_or_else(|| serde::de::Error::custom("unknown service"))
 }
 
 impl From<&Track> for Saved {
@@ -49,6 +61,15 @@ impl From<&Track> for Saved {
                 name: t.name.clone(),
                 artists: t.artists.clone(),
                 album: t.album.clone(),
+                duration_ms: t.duration_ms,
+            },
+            Track::File(t) => Self {
+                service: Service::File,
+                id: t.uri.clone(),
+                uri: String::new(),
+                name: t.title.clone(),
+                artists: Vec::new(),
+                album: String::new(),
                 duration_ms: t.duration_ms,
             },
         }
@@ -77,6 +98,12 @@ impl From<&Saved> for Track {
                 album: saved.album.clone(),
                 duration_ms: saved.duration_ms,
             }),
+            Service::File => {
+                let source = FileRef::parse(&saved.id).unwrap_or(FileRef::Web(saved.id.clone()));
+                let mut track = FileTrack::new(&source, &saved.name);
+                track.duration_ms = saved.duration_ms;
+                Track::File(track)
+            }
         }
     }
 }
@@ -532,5 +559,15 @@ mod tests {
     fn a_bots_file_is_named_after_its_config() {
         let path = Favorites::path_for("/home/x/.config/ttspotify/config/teddy bear.json");
         assert!(path.ends_with("state/favorites/teddy bear.json"), "{}", path.display());
+    }
+
+    #[test]
+    fn a_link_is_kept_and_read_back() {
+        let source = FileRef::Web("https://example.com/a.mp3".into());
+        let track = Track::File(FileTrack::new(&source, "My Radio"));
+        let json = serde_json::to_string(&Saved::from(&track)).unwrap();
+        let back = Track::from(&serde_json::from_str::<Saved>(&json).unwrap());
+        assert_eq!((back.uri(), back.display_name().as_str()), ("https://example.com/a.mp3", "My Radio"));
+        assert!(serde_json::from_str::<Service>("\"File\"").is_err(), "a config cannot name it");
     }
 }

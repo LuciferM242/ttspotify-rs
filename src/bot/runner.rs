@@ -511,6 +511,19 @@ pub async fn run_bot(
         pipeline_pos_ms.clone(),
     );
 
+    let web = crate::files::web::WebClient::new()
+        .map_err(|e| BotError::Playback(format!("could not set up the web client: {e}")))?;
+    let channel_files = crate::files::channel::ChannelFiles::new(client.clone());
+    let file_player = crate::files::player::FilePlayer::new(
+        web.clone(),
+        channel_files.clone(),
+        config.local_files,
+        cmd_tx.clone(),
+        audio_tx.clone(),
+        state.clone(),
+        pipeline_pos_ms.clone(),
+    );
+
     // Session-recovery coordination (see `spotify_supervisor`). `recovery_notify`
     // wakes the supervisor immediately; `recovery_suspended` latches after a
     // give-up so it stops auto-retrying until a Spotify command clears it.
@@ -568,6 +581,9 @@ pub async fn run_bot(
         metadata,
         youtube_metadata,
         youtube_player,
+        file_player,
+        web,
+        local_files: config.local_files,
         session: session_holder.clone(),
         auth,
         spotify_connected,
@@ -804,6 +820,16 @@ pub async fn run_bot(
                                 }
                         }
                     }
+                    ::teamtalk::Event::FileTransfer => {
+                        if let Some(transfer) = message.file_transfer() {
+                            channel_files.on_transfer(&transfer);
+                        }
+                    }
+                    ::teamtalk::Event::CmdError => {
+                        if let Some(error) = message.error_message() {
+                            channel_files.on_command_error(message.command_id(), &error.message);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -948,6 +974,7 @@ async fn fetch_radio_for_seed(
 
             Ok(tracks.into_iter().map(Into::into).collect())
         }
+        crate::services::Service::File => Ok(Vec::new()),
     }
 }
 
@@ -1153,6 +1180,9 @@ struct CmdContext {
     metadata: SpotifyMetadata,
     youtube_metadata: Arc<crate::youtube::metadata::YouTubeMetadata>,
     youtube_player: crate::youtube::player::YouTubePlayer,
+    file_player: crate::files::player::FilePlayer,
+    web: crate::files::web::WebClient,
+    local_files: bool,
     session: Arc<parking_lot::Mutex<librespot_core::session::Session>>,
     auth: Arc<crate::spotify::auth::SpotifyAuth>,
     spotify_connected: bool,
@@ -1410,13 +1440,26 @@ async fn spotify_supervisor(rec: SpotifyRecovery, recovery_suspended: Arc<Atomic
     }
 }
 
+fn url_error_key(error: crate::files::resolve::ResolveError) -> Key {
+    use crate::files::resolve::ResolveError;
+    match error {
+        ResolveError::LocalOff => Key::UrlLocalOff,
+        ResolveError::NotPlayable => Key::UrlNotPlayable,
+        ResolveError::LinkFailed => Key::UrlLinkFailed,
+        ResolveError::LinkNotAudio => Key::UrlNotAudio,
+        ResolveError::WebPage => Key::UrlWebPage,
+        ResolveError::Hls => Key::UrlHls,
+        ResolveError::EmptyPlaylist => Key::UrlEmptyPlaylist,
+    }
+}
+
 async fn command_processor(
     mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<BotCommand>,
     ctx: CmdContext,
 ) {
     // Destructure context for ergonomic access
     let CmdContext {
-        player, metadata, youtube_metadata, youtube_player, session, auth,
+        player, metadata, youtube_metadata, youtube_player, file_player, web, local_files, session, auth,
         spotify_connected, recovery_notify, recovery_suspended, state, client,
         search_limit, radio_batch_size, radio_delay, radio_cmd_tx,
         identity, config_store, audio_reset, timing_reset, pause_flag,
@@ -1443,6 +1486,8 @@ async fn command_processor(
         }};
     }
 
+    // Links being opened at once, so a flood of them cannot pile up.
+    let opening = Arc::new(tokio::sync::Semaphore::new(4));
     let pending_volume_save = Arc::new(AtomicBool::new(false));
     // Holds the most-recently-scheduled radio prefetch timer so a new schedule
     // cancels the previous one instead of leaking sleeping tasks.
@@ -1533,6 +1578,7 @@ async fn command_processor(
         pause_flag.store(false, Ordering::Relaxed);
         player.stop();
         youtube_player.stop();
+        file_player.stop();
         let _ = client.enable_voice_transmission(false);
         audio_reset.store(true, Ordering::Relaxed);
         let mut s = state.lock();
@@ -1554,6 +1600,7 @@ async fn command_processor(
                     pause_flag.store(false, Ordering::Relaxed);
                     player.stop();
                     youtube_player.stop();
+                    file_player.stop();
                     let _ = client.enable_voice_transmission(false);
                     audio_reset.store(true, Ordering::Relaxed);
                     player.load_track(&uri);
@@ -1578,6 +1625,7 @@ async fn command_processor(
                 pause_flag.store(false, Ordering::Relaxed);
                 player.stop();
                 youtube_player.stop();
+                file_player.stop();
                 let _ = client.enable_voice_transmission(false);
                 audio_reset.store(true, Ordering::Relaxed);
                 youtube_player.load(uri_str);
@@ -1586,6 +1634,19 @@ async fn command_processor(
                     s.status = PlaybackStatus::Loading;
                     s.tracks_played += 1;
                 }
+                true
+            }
+            crate::services::Service::File => {
+                pause_flag.store(false, Ordering::Relaxed);
+                player.stop();
+                youtube_player.stop();
+                file_player.stop();
+                let _ = client.enable_voice_transmission(false);
+                audio_reset.store(true, Ordering::Relaxed);
+                file_player.load(uri_str);
+                let mut s = state.lock();
+                s.status = PlaybackStatus::Loading;
+                s.tracks_played += 1;
                 true
             }
         };
@@ -1599,7 +1660,7 @@ async fn command_processor(
         let start_at = started.then(|| state.lock().current().and_then(|e| e.start_ms)).flatten();
         if let Some(position_ms) = start_at {
             tracing::info!("Starting at {position_ms}ms, as the link asked");
-            if crate::player::player_for(service, player, youtube_player).seek(position_ms) {
+            if crate::player::player_for(service, player, youtube_player, &file_player).seek(position_ms) {
                 state.lock().position_ms = position_ms;
                 audio_reset.store(true, Ordering::Relaxed);
             }
@@ -1611,6 +1672,7 @@ async fn command_processor(
         use crate::player::MediaPlayer as _;
         player.stop();
         youtube_player.stop();
+        file_player.stop();
         set_status("Idle");
         send_event(RunnerEvent::Idle);
         {
@@ -1713,7 +1775,7 @@ async fn command_processor(
             match ended {
                 Some((service, uri_str, name)) => {
                     if start_or_skip!(service, &uri_str, $user_id, &name) {
-                        crate::player::player_for(service, &player, &youtube_player).seek($pos);
+                        crate::player::player_for(service, &player, &youtube_player, &file_player).seek($pos);
                         state.lock().position_ms = $pos;
                     }
                     true
@@ -1731,7 +1793,9 @@ async fn command_processor(
                 // `t=`/`start=`/`#t=` on the link: where in the track to begin.
                 // Kept on the queue entry, so it applies whenever the track starts.
                 let start_at = match &request {
-                    PlayRequest::Query(query) => crate::youtube::types::parse_start_seconds(query),
+                    PlayRequest::Query(query) | PlayRequest::ServiceLink { link: query, .. } => {
+                        crate::youtube::types::parse_start_seconds(query)
+                    }
                     _ => None,
                 };
                 type ResolveOk = (Vec<crate::track::Track>, Option<BulkRest>, bool, Option<String>);
@@ -1765,7 +1829,9 @@ async fn command_processor(
                         }
                         with_reconnect!(async {
                             match &request {
-                                PlayRequest::Query(query) | PlayRequest::SpotifyPlaylist(query) => {
+                                PlayRequest::Query(query)
+                                | PlayRequest::ServiceLink { link: query, .. }
+                                | PlayRequest::SpotifyPlaylist(query) => {
                                     metadata.resolve(query, search_limit).await
                                 }
                                 PlayRequest::Liked => metadata.liked().await,
@@ -1780,7 +1846,9 @@ async fn command_processor(
                     crate::services::Service::YouTube => {
                         use crate::youtube::metadata::YtResolved;
                         let resolved = match &request {
-                            PlayRequest::Query(query) => youtube_metadata.resolve_paged(query, search_limit).await,
+                            PlayRequest::Query(query) | PlayRequest::ServiceLink { link: query, .. } => {
+                                youtube_metadata.resolve_paged(query, search_limit).await
+                            }
                             PlayRequest::Liked => youtube_metadata.liked().await,
                             PlayRequest::SpotifyPlaylist(_) => unreachable!("resolved on Spotify"),
                             PlayRequest::Tracks { .. } => unreachable!("handled above"),
@@ -1803,6 +1871,8 @@ async fn command_processor(
                                 }
                             })
                     }
+                    // Never the active service, and its requests carry their tracks.
+                    crate::services::Service::File => Err(BotError::NoResults),
                 } };
                 match result {
                     Ok((tracks, bulk_rest, is_bulk, context)) => {
@@ -1965,7 +2035,7 @@ async fn command_processor(
                 // Only the player holding the track: the idle one answers a
                 // resume it has no track for with an error, which is what put
                 // librespot's on every pause of a YouTube bot.
-                crate::player::player_for(current_service(&state), &player, &youtube_player).play();
+                crate::player::player_for(current_service(&state), &player, &youtube_player, &file_player).play();
                 let mut s = state.lock();
                 s.status = PlaybackStatus::Playing;
                 if let Some(entry) = s.current() {
@@ -1975,7 +2045,7 @@ async fn command_processor(
 
             BotCommand::Pause { user_id: _ } => {
                 pause_flag.store(true, Ordering::Relaxed);
-                crate::player::player_for(current_service(&state), &player, &youtube_player).pause();
+                crate::player::player_for(current_service(&state), &player, &youtube_player, &file_player).pause();
                 let mut s = state.lock();
                 s.status = PlaybackStatus::Paused;
                 send_event(RunnerEvent::Idle);
@@ -2212,7 +2282,7 @@ async fn command_processor(
                             // seek goes nowhere and the flush would cut the
                             // last seconds of the song.
                             if !replay_ended_track!(0, user_id)
-                                && crate::player::player_for(service, &player, &youtube_player).seek(0)
+                                && crate::player::player_for(service, &player, &youtube_player, &file_player).seek(0)
                             {
                                 audio_reset.store(true, Ordering::Relaxed);
                             }
@@ -2248,7 +2318,7 @@ async fn command_processor(
                 // nothing — flushing there discarded the last seconds of the
                 // song and fired the advance early.
                 if !replay_ended_track!(new_pos, user_id)
-                    && crate::player::player_for(service, &player, &youtube_player).seek(new_pos)
+                    && crate::player::player_for(service, &player, &youtube_player, &file_player).seek(new_pos)
                 {
                     audio_reset.store(true, Ordering::Relaxed);
                 }
@@ -2262,7 +2332,7 @@ async fn command_processor(
                     svc
                 };
                 if !replay_ended_track!(position_ms, user_id)
-                    && crate::player::player_for(service, &player, &youtube_player).seek(position_ms)
+                    && crate::player::player_for(service, &player, &youtube_player, &file_player).seek(position_ms)
                 {
                     audio_reset.store(true, Ordering::Relaxed);
                 }
@@ -2364,6 +2434,7 @@ async fn command_processor(
                             youtube_metadata.search_tracks(&query, search_limit).await
                                 .map(|v| v.into_iter().map(Into::into).collect())
                         }
+                        crate::services::Service::File => Err(BotError::NoResults),
                     },
                 };
                 match result {
@@ -2516,15 +2587,53 @@ async fn command_processor(
                 });
             }
 
-            BotCommand::TrackEnded { generation, error } => {
+            BotCommand::OpenUrl { input, user_id, user_name } => {
+                // On its own task: a slow server must not hold up `s` and `n`.
+                let (web, client, i18n) = (web.clone(), client.clone(), i18n.clone());
+                let (cmd_tx, opening) = (radio_cmd_tx.clone(), opening.clone());
+                tokio::spawn(async move {
+                    let Ok(_turn) = opening.acquire_owned().await else { return };
+                    match crate::files::resolve::resolve(&input, &web, local_files).await {
+                        Ok(found) => {
+                            let _ = cmd_tx.send(BotCommand::SearchAndPlay {
+                                request: crate::bot::commands::PlayRequest::Tracks {
+                                    tracks: found.tracks.into_iter().map(Into::into).collect(),
+                                    whole_list: found.is_list,
+                                },
+                                user_id,
+                                user_name,
+                            });
+                        }
+                        Err(e) => {
+                            crate::bot::commands::send_reply_t(&client, &i18n, user_id, url_error_key(e), &[]);
+                        }
+                    }
+                });
+            }
+
+            BotCommand::TrackInfo { generation, info } => {
+                if file_player.is_stale_generation(generation) {
+                    continue;
+                }
+                let renamed = state.lock().update_current_file(info);
+                if let Some(name) = renamed {
+                    announce_playing_status(&name);
+                }
+            }
+
+            BotCommand::TrackEnded { service, generation, error } => {
                 // Drop stale end-of-track signals from a track the user has
                 // already skipped or stopped (generation no longer current).
-                if youtube_player.is_stale_generation(generation) {
-                    tracing::debug!("Ignoring stale YouTube TrackEnded (gen {generation})");
+                let stale = match service {
+                    crate::services::Service::File => file_player.is_stale_generation(generation),
+                    _ => youtube_player.is_stale_generation(generation),
+                };
+                if stale {
+                    tracing::debug!("Ignoring stale {} TrackEnded (gen {generation})", service.name());
                     continue;
                 }
                 if let Some(ref e) = error {
-                    tracing::warn!("YouTube track ended with error: {e}");
+                    tracing::warn!("{} track ended with error: {e}", service.name());
                     // A failed YouTube load surfaces here (start_track was
                     // fire-and-forget); apply the same consecutive-failure
                     // brake as synchronous start failures, otherwise a queue
@@ -2532,7 +2641,7 @@ async fn command_processor(
                     // in a tight endless loop.
                     if start_brake.on_failure() {
                         tracing::warn!(
-                            "{MAX_CONSECUTIVE_START_FAILURES} consecutive YouTube track failures, stopping playback"
+                            "{MAX_CONSECUTIVE_START_FAILURES} consecutive track failures, stopping playback"
                         );
                         brake_stop!();
                         continue;
@@ -2546,7 +2655,7 @@ async fn command_processor(
                     (uri, s.try_arm_auto_advance())
                 };
                 if !may_advance {
-                    tracing::debug!("Ignoring duplicate YouTube end-of-track: an advance is already in flight");
+                    tracing::debug!("Ignoring duplicate end-of-track: an advance is already in flight");
                     continue;
                 }
                 if error.is_some() {

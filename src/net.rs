@@ -23,7 +23,7 @@ pub fn stall_bounded_client_ipv4() -> reqwest::Result<reqwest::Client> {
     stall_bounded_builder().dns_resolver(std::sync::Arc::new(PreferIpv4)).build()
 }
 
-fn stall_bounded_builder() -> reqwest::ClientBuilder {
+pub(crate) fn stall_bounded_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!("tt-spotify-bot/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))

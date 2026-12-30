@@ -20,7 +20,7 @@ jobs:
         with:
           components: clippy
       - name: Install build deps
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev
+        run: sudo apt-get update && sudo apt-get install -y clang cmake libclang-dev
       - uses: Swatinem/rust-cache@v2
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings

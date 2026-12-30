@@ -133,7 +133,7 @@ youtube_not_set_up = YouTube aún no puede reproducir aquí: sus herramientas no
 # because they are what the user has to type.
 
 # The main help listing: playback, queue and mode sections.
-help_overview_playback = Reproduccion:\n  p <consulta>   Buscar y reproducir una pista, lista o album\n  p               Alternar reproducir/pausar\n  s               Detener y vaciar la cola\n  n               Pista siguiente\n  o               Pista anterior\n  replay          Reiniciar la pista actual\n  c               Informacion de la pista actual\n\nCola:\n  queue           Mostrar la cola\n  queue clear     Quitar las pistas pendientes\n  queue rm <N>    Quitar la pista pendiente N\n\nModos:\n  mode [r|rq|off]     Modo de repeticion\n  shuffle [on|off]    Mezclar las pistas pendientes
+help_overview_playback = Reproduccion:\n  p <consulta>   Buscar y reproducir una pista, lista o album\n  p               Alternar reproducir/pausar\n  s               Detener y vaciar la cola\n  n               Pista siguiente\n  o               Pista anterior\n  replay          Reiniciar la pista actual\n  c               Informacion de la pista actual\n  url <enlace>    Reproducir un enlace, archivo, lista o radio\n  files           Reproducir un archivo subido a este canal\n\nCola:\n  queue           Mostrar la cola\n  queue clear     Quitar las pistas pendientes\n  queue rm <N>    Quitar la pista pendiente N\n\nModos:\n  mode [r|rq|off]     Modo de repeticion\n  shuffle [on|off]    Mezclar las pistas pendientes
 
 # Help lines for radio and liked songs, on both services.
 help_overview_spotify =   radio [on|off]      Activar radio (recomendaciones automaticas)\n  liked               Reproducir tus canciones guardadas\n  fav                 Tu propia lista de favoritos (h fav)
@@ -181,7 +181,9 @@ help_liked = liked\nReproducir tus canciones favoritas del servicio activo.\n  S
 
 help_fav = fav / favorite\nTu propia lista de canciones favoritas, guardada en este bot con tu nombre de usuario.\n  fav              Mostrar tu lista\n  fav add          Anadir la cancion que suena (tambien: fav a)\n  fav play         Reproducir toda la lista (tambien: fav p)\n  fav play 1,3,5   Reproducir solo esos numeros\n  fav play 2:6     Reproducir del 2 al 6\n  fav remove 4     Quitar el numero 4 (tambien: fav r)\n  fav remove       Quitar la cancion que suena\nSe pueden mezclar numeros y rangos: 1,4,7:9
 
-help_link = link / url\nObtener el enlace de la pista actual.\nAbrelo en la aplicacion del servicio o compartelo.
+help_link = link\nObtener el enlace de la pista actual.\nAbrelo en la aplicacion del servicio o compartelo.
+help_url = url <enlace o ruta>\n  Reproducir un archivo de audio, una lista (M3U o PLS) o una radio.\n  Acepta un enlace directo, un enlace publico de Google Drive o Dropbox,\n  o la ruta completa de un archivo en el dispositivo del bot.\n  Tambien funcionan los enlaces de Spotify y YouTube.\n  url sin nada muestra el enlace de la pista actual.\nEjemplo:\n  url https://example.com/song.mp3
+help_files = files [palabras]\n  Mostrar los archivos de audio subidos a este canal, o solo los que\n  tengan esas palabras en el nombre. Despues:\n  <numero>   Reproducir o encolar ese archivo\n  a / cancel Descartar la lista
 
 help_stats = stats\nTiempo activo del bot, pistas reproducidas en la sesion, tamano de la cola y volumen.
 
@@ -200,3 +202,20 @@ help_service = /sp / /yt\n  /sp     Cambiar el servicio activo a Spotify.\n  /yt
 help_restart = rs / restart\nReiniciar el bot. Guarda la configuracion antes de salir.
 
 help_quit = q / quit\nApagar el bot. Guarda la configuracion antes de salir.
+
+# Links, files on the bot's device and files uploaded to the channel.
+url_opening = Abriendo...
+url_local_off = Este bot tiene desactivada la reproducción de archivos de su dispositivo
+url_not_playable = No se puede reproducir. Escribe un enlace, o la ruta completa de un archivo de audio o lista en el dispositivo del bot
+url_link_failed = No se pudo abrir ese enlace
+url_not_audio = Ese enlace no lleva a un audio
+url_web_page = Ese enlace abre una página web, no un archivo de audio. Si es un archivo compartido, comprueba que cualquiera con el enlace pueda abrirlo
+url_hls = Es una transmisión HLS, que este bot no puede reproducir. Busca un enlace directo MP3, AAC u OGG de la emisora
+url_empty_playlist = No hay nada reproducible en esa lista
+files_header = Archivos de audio en este canal:
+files_more = {count} más. Escribe files y parte de un nombre para acortar la lista
+files_none = No hay archivos de audio en este canal
+files_no_match = Ningún archivo de audio de este canal coincide con {query}
+files_not_allowed = La cuenta de este bot no tiene permiso para descargar archivos en este servidor
+seek_live = No se puede avanzar ni retroceder en una transmisión en directo
+fav_not_lasting = Los archivos subidos a un canal no se pueden guardar en favoritos

@@ -191,6 +191,11 @@ impl Default for PlayerState {
     }
 }
 
+/// A link or file belongs to no service that could recommend more like it.
+fn seeds_radio(track: &Track) -> bool {
+    !matches!(track, Track::File(_))
+}
+
 impl PlayerState {
     pub fn new() -> Self {
         Self {
@@ -219,6 +224,29 @@ impl PlayerState {
 
     pub fn current(&self) -> Option<&QueueEntry> {
         self.queue.current()
+    }
+
+    /// Take in what playing the current file taught about it. Returns the new
+    /// name when that changed.
+    pub fn update_current_file(&mut self, info: crate::files::player::TrackInfo) -> Option<String> {
+        let Track::File(track) = &mut self.queue.current_mut()?.track else { return None };
+        let before = track.display_name();
+        if let Some(title) = info.title {
+            track.title = title;
+        }
+        if info.song.is_some() {
+            track.song = info.song;
+        }
+        if info.duration_ms > 0 {
+            track.duration_ms = info.duration_ms;
+        }
+        track.live |= info.live;
+        Some(track.display_name()).filter(|name| *name != before)
+    }
+
+    /// Whether the current track is a radio stream.
+    pub fn is_live(&self) -> bool {
+        matches!(self.current().map(|e| &e.track), Some(Track::File(t)) if t.live)
     }
 
     /// Tracks still to play, explicit picks first.
@@ -283,7 +311,8 @@ impl PlayerState {
     /// Queue a track the user asked for by name: it plays before whatever
     /// source is being worked through, the way "next in queue" sits ahead of
     /// "next from" in Spotify.
-    pub fn enqueue_next(&mut self, entry: QueueEntry) {
+    pub fn enqueue_next(&mut self, mut entry: QueueEntry) {
+        entry.allow_recommend &= seeds_radio(&entry.track);
         self.queue.push_next(entry);
     }
 
@@ -310,9 +339,9 @@ impl PlayerState {
             tracks.shuffle(&mut rand::thread_rng());
         }
         self.queue.push_source(tracks.into_iter().map(|track| QueueEntry {
+            allow_recommend: allow_recommend && seeds_radio(&track),
             track,
             requester: requester.clone(),
-            allow_recommend,
             context: context.clone(),
             start_ms: None,
         }));

@@ -39,17 +39,18 @@ install_deps() {
             # virtual name there, which apt refuses to install.
             ALSA=libasound2
             apt-cache show libasound2t64 &>/dev/null && ALSA=libasound2t64
-            sudo apt-get install -y build-essential pkg-config libssl-dev libclang-dev curl libpulse0 "$ALSA"
+            sudo apt-get install -y build-essential cmake pkg-config libssl-dev libclang-dev curl libpulse0 "$ALSA"
             ;;
         dnf)
-            sudo dnf install -y gcc pkg-config openssl-devel clang-devel curl pulseaudio-libs alsa-lib
+            sudo dnf install -y gcc gcc-c++ cmake pkg-config openssl-devel clang-devel curl pulseaudio-libs alsa-lib
             ;;
         pacman)
-            sudo pacman -S --needed --noconfirm base-devel pkg-config openssl clang curl libpulse alsa-lib
+            sudo pacman -S --needed --noconfirm base-devel cmake pkg-config openssl clang curl libpulse alsa-lib
             ;;
         *)
             warn "Unknown package manager. Please install manually:"
             warn "  - C compiler (gcc/clang)"
+            warn "  - CMake"
             warn "  - pkg-config"
             warn "  - OpenSSL development headers (libssl-dev / openssl-devel)"
             warn "  - libclang development headers (libclang-dev / clang-devel)"

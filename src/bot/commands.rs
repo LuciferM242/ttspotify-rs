@@ -14,13 +14,15 @@ use crate::services::Service;
 pub enum PlayRequest {
     /// Search text, a link or a URI.
     Query(String),
+    /// A link to one service, whichever is active.
+    ServiceLink { service: Service, link: String },
     /// The liked songs of the account signed in to the active service.
     Liked,
     /// A playlist uri from the library list. Always Spotify, even after a
     /// switch to another service.
     SpotifyPlaylist(String),
-    /// Tracks already known, from either service: a user's favorites, all of
-    /// them or the numbers they picked.
+    /// Tracks already known, from any service: a user's favorites, all of them
+    /// or the numbers they picked, or what `url` opened.
     Tracks { tracks: Vec<crate::track::Track>, whole_list: bool },
 }
 
@@ -29,6 +31,7 @@ impl PlayRequest {
     pub fn service(&self, active: Service) -> Service {
         match self {
             Self::SpotifyPlaylist(_) => Service::Spotify,
+            Self::ServiceLink { service, .. } => *service,
             Self::Query(_) | Self::Liked | Self::Tracks { .. } => active,
         }
     }
@@ -93,11 +96,15 @@ pub enum BotCommand {
     /// background load fills a queue that had run dry - the queue makes the
     /// first arrival current, but only the command loop can start audio.
     StartCurrent,
-    /// Internal: a YouTube track finished (or errored). `generation` identifies
+    /// Internal: a YouTube or file track finished (or errored). `generation` identifies
     /// which load this belongs to so a stale completion (after the user already
     /// skipped/stopped) is dropped instead of double-advancing the queue.
     /// `error` carries a short failure reason when playback did not end cleanly.
-    TrackEnded { generation: u64, error: Option<String> },
+    TrackEnded { service: Service, generation: u64, error: Option<String> },
+    /// Open what `url` was given and play it.
+    OpenUrl { input: String, user_id: i32, user_name: String },
+    /// Internal: the file player learned the current track's name or length.
+    TrackInfo { generation: u64, info: crate::files::player::TrackInfo },
 }
 
 /// What happens when a track ends. Shuffle is a separate toggle, the way it is
@@ -474,6 +481,23 @@ pub fn favorites_display(header: &str, tracks: &[crate::track::Track]) -> String
     out
 }
 
+/// The service a link belongs to, when it is one of ours.
+fn service_of_link(link: &str) -> Option<Service> {
+    let link = link.trim();
+    if !crate::files::types::is_web_link(link) {
+        return None;
+    }
+    let host = reqwest::Url::parse(link).ok()?.host_str()?.to_lowercase();
+    let on = |domain: &str| host == domain || host.strip_suffix(domain).is_some_and(|sub| sub.ends_with('.'));
+    if on("youtube.com") || on("youtu.be") {
+        Some(Service::YouTube)
+    } else if host == "open.spotify.com" {
+        Some(Service::Spotify)
+    } else {
+        None
+    }
+}
+
 /// The tracks whose service this bot has.
 pub fn playable_on(
     tracks: Vec<crate::track::Track>,
@@ -578,6 +602,10 @@ impl CommandDispatcher {
                     self.reply_t(client, sender_id, Key::NothingPlaying, &[]);
                     return;
                 };
+                if matches!(&track, crate::track::Track::File(t) if !t.is_lasting()) {
+                    self.reply_t(client, sender_id, Key::FavNotLasting, &[]);
+                    return;
+                }
                 let added = self.favorites.lock().add(username, &track);
                 let name = ("track", track.display_name());
                 match added {
@@ -658,6 +686,61 @@ impl CommandDispatcher {
         }
     }
 
+    /// `url <link or path>`: Spotify and YouTube links go to their service,
+    /// everything else is opened as a file.
+    fn url_command(&self, client: &Client, sender_id: i32, args: &str) {
+        let user_name = format!("User#{sender_id}");
+        let command = match service_of_link(args) {
+            Some(service) => {
+                if !self.state.lock().enabled_services.allows(service) {
+                    self.reply_t(client, sender_id, Key::ServiceNotEnabled, &[("service", service.name().to_string())]);
+                    return;
+                }
+                let request = PlayRequest::ServiceLink { service, link: args.to_string() };
+                BotCommand::SearchAndPlay { request, user_id: sender_id, user_name }
+            }
+            None => BotCommand::OpenUrl { input: args.to_string(), user_id: sender_id, user_name },
+        };
+        self.send(command);
+        self.reply_t(client, sender_id, Key::UrlOpening, &[]);
+    }
+
+    /// `files`: the audio files uploaded to the bot's channel, to pick by number.
+    fn files_command(&self, client: &Client, sender_id: i32, args: &str) {
+        use teamtalk::types::UserRights;
+        const SHOWN: usize = 50;
+        const ADMIN: u32 = 2;
+        let allowed = client.get_my_user_type() & ADMIN != 0
+            || client.my_user_rights().has_any(UserRights::DOWNLOAD_FILES);
+        if !allowed {
+            self.reply_t(client, sender_id, Key::FilesNotAllowed, &[]);
+            return;
+        }
+        let mut files = crate::files::channel::audio_files(client, client.my_channel_id().0);
+        if files.is_empty() {
+            self.reply_t(client, sender_id, Key::FilesNone, &[]);
+            return;
+        }
+        let query = args.to_lowercase();
+        files.retain(|f| f.title.to_lowercase().contains(&query));
+        if files.is_empty() {
+            self.reply_t(client, sender_id, Key::FilesNoMatch, &[("query", args.to_string())]);
+            return;
+        }
+        let more = files.len().saturating_sub(SHOWN);
+        files.truncate(SHOWN);
+        let mut out = self.i18n.tr(sender_id, Key::FilesHeader, &[]);
+        for (i, file) in files.iter().enumerate() {
+            let _ = write!(out, "\n  {}. {}", i + 1, file.title);
+        }
+        if more > 0 {
+            let _ = write!(out, "\n{}", self.i18n.tr(sender_id, Key::FilesMore, &[("count", more.to_string())]));
+        }
+        let _ = write!(out, "\n{}", self.i18n.tr(sender_id, Key::SearchResultsFooter, &[]));
+        self.state.lock().insert_search_results(sender_id, files.into_iter().map(Into::into).collect());
+        self.reply(client, sender_id, &out);
+    }
+
     /// Dispatch a text message as a command. Returns true if handled, false to stop the bot.
     pub fn dispatch(&self, client: &Client, text: &str, sender_id: i32, username: &str) -> bool {
         // Resolve and cache the sender's language first: every reply in this
@@ -728,7 +811,12 @@ impl CommandDispatcher {
             }
             return true;
         }
-        if let Some(seek) = parse_seek(&cmd, args) {
+        let seek = parse_seek(&cmd, args);
+        if (seek.is_some() || matches!(cmd.as_str(), "seek" | "replay" | "rp")) && self.state.lock().is_live() {
+            self.reply_t(client, sender_id, Key::SeekLive, &[]);
+            return true;
+        }
+        if let Some(seek) = seek {
             match seek {
                 SeekParse::Seconds(secs) => {
                     self.send(BotCommand::Seek { offset_ms: seek_offset_ms(secs), user_id: sender_id });
@@ -995,6 +1083,8 @@ impl CommandDispatcher {
             }
 
             // -- Link --
+            "url" if !args.is_empty() => self.url_command(client, sender_id, args),
+            "files" => self.files_command(client, sender_id, args),
             "link" | "url" => {
                 let url = self.state.lock().current().map(|e| e.track.web_url());
                 match url {
@@ -1199,7 +1289,9 @@ impl CommandDispatcher {
                         "radio" => Key::HelpRadio,
                         "liked" => Key::HelpLiked,
                         "fav" | "favorite" | "favorites" => Key::HelpFav,
-                        "link" | "url" => Key::HelpLink,
+                        "link" => Key::HelpLink,
+                        "url" => Key::HelpUrl,
+                        "files" => Key::HelpFiles,
                         "stats" => Key::HelpStats,
                         "jc" => Key::HelpJc,
                         "lang" => Key::HelpLang,
@@ -1263,6 +1355,18 @@ mod tests {
             album: String::new(),
             duration_ms: secs * 1000,
         })
+    }
+
+    #[rstest]
+    #[case("https://www.youtube.com/watch?v=abc", Some(Service::YouTube))]
+    #[case("https://music.youtube.com/watch?v=abc", Some(Service::YouTube))]
+    #[case("https://youtu.be/abc?t=10", Some(Service::YouTube))]
+    #[case("https://open.spotify.com/track/abc", Some(Service::Spotify))]
+    #[case("https://notyoutube.com/a.mp3", None)]
+    #[case("https://example.com/youtube.com/a.mp3", None)]
+    #[case("C:\\youtube.com\\a.mp3", None)]
+    fn url_hands_service_links_to_their_service(#[case] link: &str, #[case] service: Option<Service>) {
+        assert_eq!(service_of_link(link), service);
     }
 
     #[rstest]

@@ -410,6 +410,8 @@ impl EnabledServices {
         match service {
             Service::Spotify => self.spotify,
             Service::YouTube => self.youtube,
+            // `localFiles` limits these; links are always allowed.
+            Service::File => true,
         }
     }
 
@@ -593,6 +595,12 @@ pub struct BotConfig {
     pub youtube_country: String,
     #[serde(default, rename = "youtubeLanguage")]
     pub youtube_language: String,
+
+    // Whether `url` may play files from this device, which anyone on the
+    // server can then do by giving a path. Links and channel files do not
+    // depend on it.
+    #[serde(default, rename = "localFiles")]
+    pub local_files: bool,
 }
 
 impl Default for BotConfig {
@@ -642,6 +650,7 @@ impl Default for BotConfig {
             rejoin_after_kick_seconds: None,
             youtube_country: String::new(),
             youtube_language: String::new(),
+            local_files: false,
         }
     }
 }
@@ -1753,5 +1762,12 @@ two"), Some("onetwo".to_string()));
         assert_eq!(parsed.max_volume, 88);
         assert!(parsed.radio_enabled);
         assert_eq!(parsed.default_service, Service::YouTube);
+    }
+
+    #[test]
+    fn device_files_play_only_when_the_config_says_so() {
+        let local = |json: &str| serde_json::from_str::<BotConfig>(json).unwrap().local_files;
+        assert!(!local("{}") && !BotConfig::default().local_files);
+        assert!(local(r#"{"localFiles": true}"#));
     }
 }

@@ -14,6 +14,9 @@ pub enum Service {
     #[default]
     Spotify,
     YouTube,
+    /// Links, files and radio played with `url`. Tags tracks only: it is never
+    /// the active or default service, so `parse` does not know it.
+    File,
 }
 
 impl<'de> serde::Deserialize<'de> for Service {
@@ -33,6 +36,7 @@ impl Service {
         match self {
             Self::Spotify => "SP",
             Self::YouTube => "YT",
+            Self::File => "File",
         }
     }
 
@@ -40,6 +44,7 @@ impl Service {
         match self {
             Self::Spotify => "Spotify",
             Self::YouTube => "YouTube",
+            Self::File => "File",
         }
     }
 

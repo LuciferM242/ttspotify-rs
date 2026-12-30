@@ -5,6 +5,7 @@
 //! preserves the inner type so service-specific fields stay accessible
 //! when needed (e.g. radio recommendations require a Spotify URI).
 
+use crate::files::types::FileTrack;
 use crate::services::Service;
 use crate::spotify::types::SpotifyTrack;
 use crate::youtube::types::YouTubeTrack;
@@ -13,6 +14,7 @@ use crate::youtube::types::YouTubeTrack;
 pub enum Track {
     Spotify(SpotifyTrack),
     YouTube(YouTubeTrack),
+    File(FileTrack),
 }
 
 impl Track {
@@ -20,6 +22,7 @@ impl Track {
         match self {
             Self::Spotify(_) => Service::Spotify,
             Self::YouTube(_) => Service::YouTube,
+            Self::File(_) => Service::File,
         }
     }
 
@@ -27,6 +30,7 @@ impl Track {
         match self {
             Self::Spotify(t) => &t.id,
             Self::YouTube(t) => &t.id,
+            Self::File(t) => &t.uri,
         }
     }
 
@@ -37,6 +41,7 @@ impl Track {
         match self {
             Self::Spotify(t) => &t.uri,
             Self::YouTube(t) => &t.id,
+            Self::File(t) => &t.uri,
         }
     }
 
@@ -44,6 +49,7 @@ impl Track {
         match self {
             Self::Spotify(t) => t.duration_ms,
             Self::YouTube(t) => t.duration_ms,
+            Self::File(t) => t.duration_ms,
         }
     }
 
@@ -51,6 +57,7 @@ impl Track {
         match self {
             Self::Spotify(t) => t.display_name(),
             Self::YouTube(t) => t.display_name(),
+            Self::File(t) => t.display_name(),
         }
     }
 
@@ -58,6 +65,7 @@ impl Track {
         match self {
             Self::Spotify(t) => t.duration_display(),
             Self::YouTube(t) => t.duration_display(),
+            Self::File(t) => t.duration_display(),
         }
     }
 
@@ -68,6 +76,7 @@ impl Track {
                 .replace("spotify:track:", "https://open.spotify.com/track/")
                 .replace("spotify:episode:", "https://open.spotify.com/episode/"),
             Self::YouTube(t) => format!("https://music.youtube.com/watch?v={}", t.id),
+            Self::File(t) => t.link(),
         }
     }
 }
@@ -75,6 +84,12 @@ impl Track {
 impl From<SpotifyTrack> for Track {
     fn from(t: SpotifyTrack) -> Self {
         Self::Spotify(t)
+    }
+}
+
+impl From<FileTrack> for Track {
+    fn from(t: FileTrack) -> Self {
+        Self::File(t)
     }
 }
 

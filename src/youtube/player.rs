@@ -104,7 +104,7 @@ impl YouTubePlayer {
                     Some(e)
                 }
             };
-            let _ = cmd_tx.send(BotCommand::TrackEnded { generation, error });
+            let _ = cmd_tx.send(BotCommand::TrackEnded { service: crate::services::Service::YouTube, generation, error });
         });
 
         *self.current.lock() = Some((handle, ctrl));

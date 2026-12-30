@@ -39,12 +39,12 @@ http = "1"
 rustypipe = { git = "https://codeberg.org/ThetaDev/rustypipe", rev = "6035e6db4e613038e14fe775f0d2eae889737d93", default-features = false, features = ["rustls-tls-native-roots", "userdata"] }
 
 # YouTube audio: HTTP fetch + decode + resample.
-# symphonia decodes YouTube's m4a (ISO-MP4 container + AAC). default-features
-# = false drops decoders nothing feeds it (adpcm/mkv/pcm/wav); Spotify's
-# ogg/vorbis are still pulled in by librespot-playback.
+# symphonia decodes YouTube's m4a and the files and streams `url` plays; Opus
+# comes from libopus through an adapter, whose build needs CMake.
 # rubato resamples to the 44.1k pipeline rate.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
-symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac"] }
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac", "alac", "mp3", "flac", "ogg", "vorbis", "wav", "aiff", "pcm"] }
+symphonia-adapter-libopus = "0.2.9"
 rubato = "0.16"
 
 # Opens the Spotify pairing page. Already in the tree through librespot-oauth.

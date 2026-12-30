@@ -287,7 +287,7 @@ youtube_not_set_up = YouTube cannot play here yet: its tools are not installed o
 # because they are what the user has to type.
 
 # The main help listing: playback, queue and mode sections.
-help_overview_playback = Playback:\n  p <query>      Search and play a track, playlist, or album\n  p               Toggle play/pause\n  s               Stop playback and clear queue\n  n               Next track\n  o               Previous track\n  replay          Restart current track\n  c               Show current track info\n\nQueue:\n  queue           Show the queue\n  queue clear     Clear upcoming tracks\n  queue rm <N>    Remove Nth upcoming track\n\nModes:\n  mode [r|rq|off]     Set repeat mode\n  shuffle [on|off]    Shuffle the upcoming tracks
+help_overview_playback = Playback:\n  p <query>      Search and play a track, playlist, or album\n  p               Toggle play/pause\n  s               Stop playback and clear queue\n  n               Next track\n  o               Previous track\n  replay          Restart current track\n  c               Show current track info\n  url <link>      Play a link, file, playlist or radio stream\n  files           Play a file uploaded to this channel\n\nQueue:\n  queue           Show the queue\n  queue clear     Clear upcoming tracks\n  queue rm <N>    Remove Nth upcoming track\n\nModes:\n  mode [r|rq|off]     Set repeat mode\n  shuffle [on|off]    Shuffle the upcoming tracks
 
 # Help lines for radio and liked songs, on both services.
 help_overview_spotify =   radio [on|off]      Toggle radio (auto-recommendations)\n  liked               Play your liked songs\n  fav                 Your own favorites list (h fav)
@@ -337,7 +337,11 @@ help_liked = liked\nPlay your liked songs from the active service.\n  Spotify: y
 
 help_fav = fav / favorite\nYour own list of favorite tracks, kept on this bot under your username.\n  fav              Show your list\n  fav add          Add the playing track (also: fav a)\n  fav play         Play the whole list (also: fav p)\n  fav play 1,3,5   Play only those numbers\n  fav play 2:6     Play numbers 2 to 6\n  fav remove 4     Remove number 4 (also: fav r)\n  fav remove       Remove the playing track\nNumbers and ranges can be mixed: 1,4,7:9
 
-help_link = link / url\nGet the URL for the currently playing track.\nOpen it in the service's app or share it with others.
+help_link = link\nGet the URL for the currently playing track.\nOpen it in the service's app or share it with others.
+
+help_url = url <link or path>\n  Play an audio file, a playlist file (M3U or PLS) or a radio stream.\n  Takes a direct link, a public Google Drive or Dropbox link,\n  or the full path of a file on the bot's device.\n  Spotify and YouTube links work too.\n  url alone shows the link of the current track.\nExample:\n  url https://example.com/song.mp3
+
+help_files = files [words]\n  List the audio files uploaded to this channel, or only those\n  with the words in their name. Then:\n  <number>   Play or queue that file\n  a / cancel Dismiss the list
 
 help_stats = stats\nShow bot uptime, tracks played this session, queue length, and volume.
 
@@ -356,3 +360,25 @@ help_service = /sp / /yt\n  /sp     Switch active service to Spotify.\n  /yt    
 help_restart = rs / restart\nRestart the bot. Saves config before exit.
 
 help_quit = q / quit\nShut down the bot. Saves config before exit.
+
+# Links, files on the bot's device and files uploaded to the channel.
+# Shown while url opens a link or path.
+url_opening = Opening...
+url_local_off = Playing files from this device is turned off on this bot
+# One answer for every path that does not play, on purpose.
+url_not_playable = Can't play that. Give a link, or the full path of an audio or playlist file on this bot's device
+url_link_failed = That link could not be opened
+url_not_audio = That link does not lead to audio
+url_web_page = That link opens a web page, not an audio file. If it is a shared file, check that anyone with the link can open it
+url_hls = That is an HLS stream, which this bot can't play. Look for a direct MP3, AAC or OGG link to the station
+url_empty_playlist = There is nothing playable in that playlist
+files_header = Audio files in this channel:
+# Shown under a long files list. {count} = how many are not shown.
+files_more = {count} more. Type files and part of a name to narrow the list
+files_none = There are no audio files in this channel
+# {query} = the words typed after files.
+files_no_match = No audio file in this channel matches {query}
+files_not_allowed = This bot's account is not allowed to download files on this server
+# Shown for sf, sb, seek and replay while a radio stream plays.
+seek_live = You can't move around in a live stream
+fav_not_lasting = Files uploaded to a channel can't be kept as favorites

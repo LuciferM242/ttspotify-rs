@@ -303,7 +303,7 @@ fn edit_services(config: &mut BotConfig) {
         Some(only) => only,
         None => {
             let current = match config.default_service {
-                Service::Spotify => "spotify",
+                Service::Spotify | Service::File => "spotify",
                 Service::YouTube => "youtube",
             };
             let Some(service) = ask_choice("Which service bare commands use", &["spotify", "youtube"], current)
